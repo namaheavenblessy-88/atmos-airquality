@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Atmos | NGO Air Quality Decision Support</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/script.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="#overview">atmos<span>.</span></a>
+
+    <nav aria-label="Dashboard menu">
+      <a href="#overview">Overview</a>
+      <a href="#assessment">Assessment</a>
+      <a href="#trends">Trends</a>
+      <a href="#forecast">Forecast</a>
+      <a href="#alerts">Alerts</a>
+      <a href="#field-notes">Field Notes</a>
+      <a href="#reports">Reports</a>
+    </nav>
+
+    <span id="model-status" class="badge" role="status">Checking model…</span>
+  </header>
+
+  <main>
+    <!-- OVERVIEW DASHBOARD -->
+    <section id="overview" data-dashboard>
+      <div class="hero">
+        <p class="eyebrow">NGO DECISION SUPPORT</p>
+        <h1>Air quality: from readings to action</h1>
+        <p>Explore pollution patterns, screen CO readings, and plan local verification.</p>
+        <strong class="scope">Historical Italian UCI data · Not live monitoring or an overall AQI</strong>
+      </div>
+
+      <div class="card">
+        <h2>Latest recorded pollutant levels</h2>
+        <div id="summary" aria-live="polite">Loading historical data…</div>
+        <a class="button" href="#assessment">Start an assessment</a>
+      </div>
+    </section>
+
+    <!-- ASSESSMENT DASHBOARD -->
+    <section id="assessment" data-dashboard hidden>
+      <div class="card">
+        <h2>New assessment</h2>
+        <p>Choose a same-hour CO estimate or a historical profile without sensors.</p>
+
+        <div class="two-columns">
+          <form id="assessment-form">
+            <label>Assessment mode
+              <select id="mode">
+                <option value="sensor">Same-hour CO estimate</option>
+                <option value="profile">Historical profile — no sensors</option>
+              </select>
+            </label>
+
+            <details id="time-choice" class="time-choice">
+              <summary>Use a different date and time</summary>
+              <label>Reading date and time
+                <input id="reading-timestamp" type="datetime-local" step="60">
+              </label>
+              <button id="use-current-time" type="button" class="secondary">
+                Use current time instead
+              </button>
+            </details>
+
+            <p id="time-note" class="muted">
+              Current date and time will be used automatically.
+            </p>
+
+            <fieldset id="sensor-fields">
+              <legend>Sensor and weather readings</legend>
+              <div id="sensor-inputs" class="fields"></div>
+              <p class="muted">Examples are hints only. Type a value and press Enter to go to the next field.</p>
+            </fieldset>
+
+            <button id="run-assessment" type="submit">Run assessment</button>
+            <p id="assessment-error" class="error" role="alert"></p>
+          </form>
+
+          <div id="assessment-result" class="result" aria-live="polite">
+            No assessment yet.
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TRENDS DASHBOARD -->
+    <section id="trends" data-dashboard hidden>
+      <div class="card">
+        <h2>Historical pollutant trends</h2>
+        <form id="trend-form" class="filter">
+          <label>Pollutant <select id="trend-pollutant"></select></label>
+          <label>Resolution
+            <select id="resolution">
+              <option value="daily">Daily mean — 14 days</option>
+              <option value="hourly">Hourly — 24 hours</option>
+            </select>
+          </label>
+          <label>Historical date <input id="trend-day" type="date"></label>
+          <button type="submit">Show trend</button>
+        </form>
+        <p class="muted">Leave the date blank to use the latest recorded day for that pollutant.</p>
+        <div id="trend-result" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <!-- FORECAST DASHBOARD -->
+    <section id="forecast" data-dashboard hidden>
+      <div class="card">
+        <h2>24-hour forecast demo</h2>
+        <p>Shows a baseline for the 24 hours after the last archived observation. This is <strong>not</strong> tomorrow’s forecast for Hyderabad.</p>
+        <form id="forecast-form" class="filter">
+          <label>Pollutant <select id="forecast-pollutant"></select></label>
+          <button type="submit">Show forecast</button>
+        </form>
+        <div id="forecast-result" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <!-- ALERTS DASHBOARD -->
+    <section id="alerts" data-dashboard hidden>
+      <div class="card">
+        <h2>Alerts &amp; review queue</h2>
+        <p>No public alerts, SMS, or emails are sent. Verify readings before escalating or sharing.</p>
+        <div class="two-columns">
+          <div><h3>Historical measured CO</h3><div id="historical-alerts">Loading…</div></div>
+          <div><h3>Unverified CO estimates</h3><div id="saved-alerts"></div></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- FIELD NOTES DASHBOARD -->
+    <section id="field-notes" data-dashboard hidden>
+      <div class="card">
+        <h2>Community field notes</h2>
+        <p class="muted">Notes are stored in this browser only. Do not add sensitive or personal information.</p>
+
+        <form id="notes-form" class="filter">
+          <label>Area <input id="note-area" required maxlength="80"></label>
+          <label>Planned action <input id="note-action" required maxlength="180"></label>
+          <label>Status
+            <select id="note-status">
+              <option>Pending</option>
+              <option>Verified</option>
+              <option>Closed</option>
+            </select>
+          </label>
+          <button type="submit">Save note</button>
+        </form>
+
+        <div id="notes-list" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <!-- REPORTS DASHBOARD -->
+    <section id="reports" data-dashboard hidden>
+      <div class="card">
+        <h2>Reports &amp; model performance</h2>
+        <div class="filter">
+          <a class="button" href="/reports/brief.pdf" download>Historical briefing PDF</a>
+          <a class="button secondary" href="/reports/training.pdf" download>Training report PDF</a>
+          <button id="export-assessments" type="button" class="secondary">
+            Export assessments CSV
+          </button>
+        </div>
+        <p class="muted">The individual CO assessment PDF is available on its result card.</p>
+        <div id="model-metrics"></div>
+      </div>
+    </section>
+
+    <noscript>Enable JavaScript to use the dashboard.</noscript>
+  </main>
+
+  <footer>Atmos · CO screening is not a public alert, safety clearance, or regulatory finding.</footer>
+</body>
+</html>

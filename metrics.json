@@ -1,0 +1,38 @@
+{
+  "selected": "Gradient Boosting",
+  "evaluation_note": "Chronological 60% train, 20% validation, 20% final test. Lowest validation MAE selected the model; the final test was not used for selection.",
+  "models": [
+    {
+      "name": "Gradient Boosting",
+      "validation_mae": 0.36966112247974636,
+      "mae": 0.3679325829736009,
+      "mse": 0.3169659452427813,
+      "rmse": 0.5629972870652055,
+      "r2": 0.8237252072788287
+    },
+    {
+      "name": "Random Forest",
+      "validation_mae": 0.41705166981726516,
+      "mae": 0.38422661163522,
+      "mse": 0.35965521062631006,
+      "rmse": 0.5997126066928309,
+      "r2": 0.7999843558724204
+    },
+    {
+      "name": "Extra Trees",
+      "validation_mae": 0.45053182104599854,
+      "mae": 0.3667260220125786,
+      "mse": 0.3431602372903564,
+      "rmse": 0.5857988027389237,
+      "r2": 0.8091577325375677
+    },
+    {
+      "name": "Linear Regression",
+      "validation_mae": 0.6040970043733824,
+      "mae": 0.4415291568340646,
+      "mse": 0.3536226672652244,
+      "rmse": 0.5946618091530886,
+      "r2": 0.8033392441388629
+    }
+  ]
+}
