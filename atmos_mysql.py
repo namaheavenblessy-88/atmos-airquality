@@ -6,16 +6,28 @@ import mysql.connector
 from fastapi import HTTPException
 
 
+def _connect():
+    kwargs = dict(
+        host=os.getenv('MYSQL_HOST', '127.0.0.1'),
+        port=int(os.getenv('MYSQL_PORT', '3306')),
+        user=os.environ['MYSQL_USER'],
+        password=os.environ['MYSQL_PASSWORD'],
+        database=os.getenv('MYSQL_DATABASE', 'atmos'),
+        connection_timeout=5,
+    )
+    ssl_ca = os.getenv('MYSQL_SSL_CA')
+    if ssl_ca:
+        kwargs.update({
+            'ssl_ca': ssl_ca,
+            'ssl_verify_cert': True,
+            'ssl_verify_identity': True,
+        })
+    return mysql.connector.connect(**kwargs)
+
+
 def save_assessment(result, readings):
     try:
-        with closing(mysql.connector.connect(
-            host=os.getenv('MYSQL_HOST', '127.0.0.1'),
-            port=int(os.getenv('MYSQL_PORT', '3306')),
-            user=os.environ['MYSQL_USER'],
-            password=os.environ['MYSQL_PASSWORD'],
-            database=os.getenv('MYSQL_DATABASE', 'atmos'),
-            connection_timeout=5,
-        )) as conn, closing(conn.cursor()) as cursor:
+        with closing(_connect()) as conn, closing(conn.cursor()) as cursor:
             cursor.execute(
                 'INSERT INTO assessments (reading_time, result_json, readings_json) VALUES (STR_TO_DATE(%s, %s), %s, %s)',
                 (result['timestamp'], '%d-%m-%Y %H:%i', json.dumps(result), json.dumps(readings)),
@@ -29,14 +41,7 @@ def save_assessment(result, readings):
 
 def read_co_estimates(start, end, pollutant='CO'):
     try:
-        with closing(mysql.connector.connect(
-            host=os.getenv('MYSQL_HOST', '127.0.0.1'),
-            port=int(os.getenv('MYSQL_PORT', '3306')),
-            user=os.environ['MYSQL_USER'],
-            password=os.environ['MYSQL_PASSWORD'],
-            database=os.getenv('MYSQL_DATABASE', 'atmos'),
-            connection_timeout=5,
-        )) as conn, closing(conn.cursor()) as cursor:
+        with closing(_connect()) as conn, closing(conn.cursor()) as cursor:
             cursor.execute(
                 "SELECT reading_time, JSON_UNQUOTE(JSON_EXTRACT(result_json, '$.value')) "
                 "FROM assessments WHERE reading_time >= %s AND reading_time < %s AND "
