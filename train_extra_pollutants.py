@@ -69,8 +69,8 @@ def main(use_time=True):
         sensors = [s for s in SENSORS if fit[s].notna().any()]
         features = sensors + time_features
         models = {name: make_pipeline(SimpleImputer(strategy='median'), model) for name, model in {
-            'Linear Regression': LinearRegression(), 'Extra Trees': ExtraTreesRegressor(n_estimators=150, random_state=42, n_jobs=2),
-            'Random Forest': RandomForestRegressor(n_estimators=300, random_state=42, n_jobs=2),
+            'Linear Regression': LinearRegression(), 'Extra Trees': ExtraTreesRegressor(n_estimators=100, min_samples_leaf=3, random_state=42, n_jobs=2),
+            'Random Forest': RandomForestRegressor(n_estimators=100, min_samples_leaf=3, random_state=42, n_jobs=2),
             'Gradient Boosting': GradientBoostingRegressor(n_estimators=200, learning_rate=.05, random_state=42)}.items()}
         # 3. Rolling-origin validation inside the fit period selects the model. The test block is not used here.
         scores = {}
