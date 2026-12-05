@@ -1,0 +1,40 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Saved assessments | Atmos</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#edf4f1;color:#173932;font:15px/1.5 system-ui,sans-serif}main{max-width:1200px;margin:auto;padding:24px}a{color:#146857}header{background:#123e34;color:white;padding:24px;border-radius:14px;margin:16px 0}h1{margin:0}header p{margin:6px 0 0}.panel{background:white;border:1px solid #d8e7e1;border-radius:14px;padding:18px}.controls{display:flex;gap:12px;align-items:center;flex-wrap:wrap}button,select{font:inherit;padding:7px 12px;border:1px solid #146857;border-radius:8px}button{background:#146857;color:white;cursor:pointer}button:disabled{opacity:.5;cursor:default}.scroll{overflow:auto}table{width:100%;border-collapse:collapse;text-align:left}th,td{padding:9px;border-bottom:1px solid #d8e7e1;vertical-align:top}th{background:#edf7f1}pre{white-space:pre-wrap;min-width:150px}footer{margin-top:14px;display:flex;gap:10px}
+</style></head><body><main><a href="/">← Back to Atmos</a><header><h1>Saved assessments</h1><p>MySQL records · Provisional estimates, not live measurements</p></header>
+<section class="panel"><div class="controls"><label>Pollutant <select id="pollutant"><option value="">All pollutants</option><option>CO</option><option>NO2</option><option>NOx</option><option>Benzene</option></select></label><button id="refresh">Refresh</button></div><p id="status" role="status"></p><div class="scroll"><table><thead><tr><th>ID</th><th>Reading time</th><th>Pollutant</th><th>Estimate</th><th>Model</th><th>Status</th><th>Saved at</th><th>Sensor inputs</th></tr></thead><tbody id="rows"></tbody></table></div><footer><button id="newer" disabled>Newer</button><button id="older" disabled>Older</button></footer></section></main>
+<script>
+const $ = id => document.getElementById(id);
+let cursors = [null], next = null, sequence = 0;
+async function load() {
+  const current = ++sequence;
+  const query = new URLSearchParams();
+  if ($('pollutant').value) query.set('pollutant', $('pollutant').value);
+  if (cursors.at(-1)) query.set('before_id', cursors.at(-1));
+  $('status').textContent = 'Loading MySQL records…'; $('rows').replaceChildren();
+  $('newer').disabled = $('older').disabled = true;
+  try {
+    const response = await fetch('/api/saved-assessments?' + query, {cache:'no-store'});
+    const data = await response.json();
+    if (current !== sequence) return;
+    if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Could not load records.');
+    for (const item of data.items) {
+      const row = $('rows').insertRow();
+      for (const value of [item.id,item.reading_time,item.pollutant,item.value == null ? '—' : `${item.value} ${item.unit || ''}`,item.model,item.status,item.created_at]) row.insertCell().textContent = value ?? '—';
+      const details = document.createElement('details');
+      const summary = document.createElement('summary'); summary.textContent = 'View inputs';
+      const pre = document.createElement('pre'); pre.textContent = JSON.stringify(item.readings,null,2);
+      details.append(summary,pre); row.insertCell().append(details);
+    }
+    next = data.next_before_id;
+    $('status').textContent = data.items.length ? `Page ${cursors.length} · ${data.items.length} records · Newest saved first` : 'No saved assessments found.';
+    $('older').disabled = !next;
+  } catch (e) { if (current === sequence) $('status').textContent = e.message; }
+  finally { if (current === sequence) $('newer').disabled = cursors.length === 1; }
+}
+function reset() { cursors = [null]; load(); }
+$('refresh').onclick = reset; $('pollutant').onchange = reset;
+$('older').onclick = () => { if (next) { cursors.push(next); load(); } };
+$('newer').onclick = () => { if (cursors.length > 1) { cursors.pop(); load(); } };
+load();
+</script></body></html>

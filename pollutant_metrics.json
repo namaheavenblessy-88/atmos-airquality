@@ -1,0 +1,162 @@
+{
+  "CO": {
+    "selected": "Random Forest",
+    "single_sensor_r2": 0.6331839325914215,
+    "note": null,
+    "evaluation_note": "CO: 4-fold rolling-origin validation on the first 80% of the archive; 1696 test rows in the last 20%. Selected by mean validation MAE only.",
+    "models": [
+      {
+        "name": "Random Forest",
+        "validation_mae": 0.3626281869688385,
+        "mae": 0.4072299528301886,
+        "mse": 0.3929163639937104,
+        "rmse": 0.6268304108718006,
+        "r2": 0.7814867759162687
+      },
+      {
+        "name": "Gradient Boosting",
+        "validation_mae": 0.36768165381690654,
+        "mae": 0.39730151444905787,
+        "mse": 0.37453713125872995,
+        "rmse": 0.6119943882575476,
+        "r2": 0.7917080488616992
+      },
+      {
+        "name": "Extra Trees",
+        "validation_mae": 0.3744419263456091,
+        "mae": 0.40084355345911954,
+        "mse": 0.3960702730607968,
+        "rmse": 0.6293411420372871,
+        "r2": 0.7797327872767754
+      },
+      {
+        "name": "Linear Regression",
+        "validation_mae": 0.41344666393761614,
+        "mae": 0.37432071236596465,
+        "mse": 0.3207070581336916,
+        "rmse": 0.5663100371119089,
+        "r2": 0.8216446560105005
+      }
+    ]
+  },
+  "NO2": {
+    "selected": "Gradient Boosting",
+    "single_sensor_r2": -1.0752209789255534,
+    "note": null,
+    "evaluation_note": "NO2: 4-fold rolling-origin validation on the first 80% of the archive; 1731 test rows in the last 20%. Selected by mean validation MAE only.",
+    "models": [
+      {
+        "name": "Gradient Boosting",
+        "validation_mae": 19.707203406752402,
+        "mae": 29.16764568073909,
+        "mse": 1381.320577272385,
+        "rmse": 37.16612136438756,
+        "r2": 0.4966097209215776
+      },
+      {
+        "name": "Extra Trees",
+        "validation_mae": 20.539462517680338,
+        "mae": 26.23581359522434,
+        "mse": 1209.7045502535464,
+        "rmse": 34.780807211068954,
+        "r2": 0.5591512056114911
+      },
+      {
+        "name": "Random Forest",
+        "validation_mae": 21.009440122583687,
+        "mae": 26.374323127286736,
+        "mse": 1204.1215310353682,
+        "rmse": 34.70045433471107,
+        "r2": 0.5611858076065532
+      },
+      {
+        "name": "Linear Regression",
+        "validation_mae": 22.461173250582114,
+        "mae": 28.59604699830064,
+        "mse": 1426.4186360868036,
+        "rmse": 37.76795779608428,
+        "r2": 0.4801747783123004
+      }
+    ]
+  },
+  "NOx": {
+    "selected": "Random Forest",
+    "single_sensor_r2": 0.6276305531325796,
+    "note": null,
+    "evaluation_note": "NOx: 4-fold rolling-origin validation on the first 80% of the archive; 1731 test rows in the last 20%. Selected by mean validation MAE only.",
+    "models": [
+      {
+        "name": "Random Forest",
+        "validation_mae": 88.74594397363465,
+        "mae": 49.329730406316195,
+        "mse": 5069.16679725913,
+        "rmse": 71.198081415577,
+        "r2": 0.8788788570730124
+      },
+      {
+        "name": "Extra Trees",
+        "validation_mae": 89.70771892655368,
+        "mae": 48.981178509532064,
+        "mse": 4981.52133561846,
+        "rmse": 70.57989328143293,
+        "r2": 0.8809730313053579
+      },
+      {
+        "name": "Linear Regression",
+        "validation_mae": 90.38392601626447,
+        "mae": 54.9171487246656,
+        "mse": 6782.304989025001,
+        "rmse": 82.3547508588606,
+        "r2": 0.8379456496885666
+      },
+      {
+        "name": "Gradient Boosting",
+        "validation_mae": 93.86212322124896,
+        "mae": 52.001345232094195,
+        "mse": 5251.734444537469,
+        "rmse": 72.46885154697478,
+        "r2": 0.8745166407593177
+      }
+    ]
+  },
+  "Benzene": {
+    "selected": "Random Forest",
+    "single_sensor_r2": 0.9999879299428331,
+    "note": "The primary sensor alone explains 100.00% of C6H6(GT) in the archive, so this is a calibration curve for that sensor board, not a general predictive model.",
+    "evaluation_note": "Benzene: 4-fold rolling-origin validation on the first 80% of the archive; 1786 test rows in the last 20%. Selected by mean validation MAE only.",
+    "models": [
+      {
+        "name": "Random Forest",
+        "validation_mae": 0.0426034259259338,
+        "mae": 0.013200261291535077,
+        "mse": 0.003815575650118105,
+        "rmse": 0.061770346041754576,
+        "r2": 0.9999105191355389
+      },
+      {
+        "name": "Gradient Boosting",
+        "validation_mae": 0.045290178696754856,
+        "mae": 0.02051288362848108,
+        "mse": 0.0053178403642420964,
+        "rmse": 0.07292352407997091,
+        "r2": 0.9998752888170769
+      },
+      {
+        "name": "Extra Trees",
+        "validation_mae": 0.07014277777777746,
+        "mae": 0.04516050765210916,
+        "mse": 0.011910802289411625,
+        "rmse": 0.10913662212754995,
+        "r2": 0.9997206741569258
+      },
+      {
+        "name": "Linear Regression",
+        "validation_mae": 1.1058834230498857,
+        "mae": 0.9971248035515712,
+        "mse": 1.5990150838764976,
+        "rmse": 1.2645216818530625,
+        "r2": 0.9625007429777213
+      }
+    ]
+  }
+}

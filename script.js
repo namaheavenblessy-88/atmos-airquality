@@ -1,413 +1,155 @@
-"use strict";
-
-const $ = selector => document.querySelector(selector);
-const CO_SENSOR = "PT08.S1(CO)";
-const POLLUTANTS = ["CO", "NO2", "NOx", "Benzene"];
-const ASSESSMENTS = "atmos-ngo-history";
-const NOTES = "atmos-ngo-field-notes";
-
-const escapeHTML = value => String(value ?? "").replace(/[&<>"']/g, character =>
-  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]
-);
-const esc = escapeHTML;
-
-let model = null;
-
-async function api(url, payload) {
-  const response = await fetch(url, payload === undefined ? {} : {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload)
-  });
-
-  const data = await response.json();
-
-  if (!response.ok) {
-    throw new Error(typeof data.detail === "string"
-      ? data.detail : "Check the entered values and try again.");
-  }
-
+'use strict';
+const $ = id => document.getElementById(id);
+const esc = v => String(v ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pollutants=['CO','NO2','NOx','Benzene'];
+const assessmentKey='atmos-ngo-history', noteKey='atmos-ngo-field-notes';
+const query = options => new URLSearchParams(options);
+const post = payload => ({method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+async function api(url,payload){
+  const r=await fetch(url,payload===undefined?{cache:'no-store'}:post(payload));
+  const data=await r.json();
+  if(!r.ok) throw new Error(typeof data.detail==='string'?data.detail:'Check the submitted inputs.');
   return data;
 }
-
-function records(key) {
-  try {
-    const data = JSON.parse(localStorage.getItem(key) || "[]");
-    return Array.isArray(data) ? data.filter(item => item && typeof item === "object") : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveRecord(key, item) {
-  localStorage.setItem(key, JSON.stringify([item, ...records(key)].slice(0, 500)));
-}
-
-function download(blob, filename) {
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-// Show one dashboard at a time. Browser Back and Forward also work.
-function showDashboard(moveFocus = false) {
-  const sections = [...document.querySelectorAll("[data-dashboard]")];
-  const requested = window.location.hash.slice(1);
-  const active = sections.find(section => section.id === requested) || $("#overview");
-
-  sections.forEach(section => { section.hidden = section !== active; });
-
-  document.querySelectorAll("nav a").forEach(link => {
-    const selected = link.getAttribute("href") === `#${active.id}`;
-    link.classList.toggle("active", selected);
-    if (selected) link.setAttribute("aria-current", "page");
-    else link.removeAttribute("aria-current");
-  });
-
-  if (moveFocus) {
-    const heading = active.querySelector("h1, h2");
-    heading.setAttribute("tabindex", "-1");
-    heading.focus({ preventScroll: true });
-    window.scrollTo(0, 0);
-  }
-}
-
-window.addEventListener("hashchange", () => showDashboard(true));
-
-function pollutantCards(items) {
-  return `<div class="grid">${items.map(item => `
-    <article class="tile">
-      <span>${esc(item.label)}</span>
-      <strong>${item.value == null ? "No data" : `${esc(item.value)} ${esc(item.unit)}`}</strong>
-      <small>${esc(item.time || (item.samples !== undefined
-        ? `${item.samples} matching records · ${item.basis}` : ""))}</small>
-    </article>`).join("")}</div>`;
-}
-
-async function loadSummary() {
-  try {
-    const data = await api("/monitoring/summary");
-
-    $("#summary").innerHTML = `
-      <p class="muted">${esc(data.first)} to ${esc(data.last)} · Source time</p>
-      ${pollutantCards(data.pollutants)}
-      <p><strong>Latest historical CO:</strong> ${esc(data.co_status)}.
-        One-hour CO reference: ${esc(data.co_reference)} mg/m³.</p>`;
-
-    $("#historical-alerts").innerHTML = `
-      <p>${esc(data.co_above_count)} archived hourly CO observations above reference.</p>
-      ${data.recent_high_co.map(item => `<div class="row">
-        ${esc(item.time)} — <strong>${esc(item.value)} mg/m³</strong>
-      </div>`).join("")}`;
-  } catch (error) {
-    $("#summary").textContent = error.message;
-    $("#historical-alerts").textContent = error.message;
-  }
-}
-
-function toggleMode() {
-  const sensorMode = $("#mode").value === "sensor";
-  $("#sensor-fields").hidden = !sensorMode;
-  $("#sensor-fields").disabled = !sensorMode;
-}
-
-async function loadFeatures() {
-  try {
-    model = await api("/features");
-    $("#model-status").textContent = `CO model: ${model.model_name}`;
-
-    $("#sensor-inputs").innerHTML = model.sensor_inputs.map((name, i) => `
-      <label>${esc(name)} ${name === CO_SENSOR ? "· required" : "· optional"}
-        <input type="number" step="any" data-sensor="${i}"
-          ${name === CO_SENSOR ? "required" : ""}
-          ${name === "RH" ? 'min="0" max="100"' : name === "AH" ? 'min="0"' : ""}
-          placeholder="${model.examples[name] === undefined
-            ? "Enter reading" : `e.g. ${esc(model.examples[name])}`}">
-      </label>`).join("");
-  } catch {
-    $("#model-status").textContent = "CO model unavailable";
-    $("#mode").querySelector('[value="sensor"]').disabled = true;
-    $("#mode").value = "profile";
-  }
-  toggleMode();
-}
-
-$("#mode").addEventListener("change", toggleMode);
-
-function selectedTimestamp() {
-  const value = $("#reading-timestamp").value;
-  if (!value) return undefined;
-  const [date, time] = value.split("T");
-  return `${date.split("-").reverse().join("-")} ${time.slice(0, 5)}`;
-}
-
-$("#reading-timestamp").addEventListener("input", event => {
-  $("#time-note").textContent = event.target.value
-    ? "The selected date and time will be used."
-    : "Current date and time will be used automatically.";
-});
-
-$("#use-current-time").addEventListener("click", () => {
-  $("#reading-timestamp").value = "";
-  $("#time-choice").open = false;
-  $("#time-note").textContent = "Current date and time will be used automatically.";
-  const first = $("#sensor-fields input[data-sensor]:enabled");
-  (first || $("#run-assessment")).focus();
-});
-
-// Enter moves to the next sensor. Last sensor → Run assessment button.
-$("#assessment-form").addEventListener("keydown", event => {
-  const input = event.target;
-  if (event.key !== "Enter" || event.isComposing || !input.matches("[data-sensor]")) return;
-
-  event.preventDefault();
-  if (event.repeat || !input.reportValidity()) return;
-
-  const fields = [...event.currentTarget.querySelectorAll("input[data-sensor]:enabled")];
-  const next = fields[fields.indexOf(input) + 1];
-  (next || $("#run-assessment")).focus();
-});
-
-$("#assessment-form").addEventListener("submit", async event => {
-  event.preventDefault();
-
-  const button = $("#run-assessment");
-  const result = $("#assessment-result");
-  const errorBox = $("#assessment-error");
-  errorBox.textContent = "";
-  result.textContent = "Preparing assessment…";
-  button.disabled = true;
-
-  try {
-    const timestamp = selectedTimestamp();
-
-    if ($("#mode").value === "profile") {
-      const data = await api("/monitoring/profile", { timestamp });
-      result.innerHTML = `
-        <h3>No-sensor historical profile</h3>
-        <p>Selected time pattern: ${esc(data.timestamp)}.</p>
-        ${pollutantCards(data.pollutants)}
-        <p>These are historical medians, not readings or a forecast. ${esc(data.recommendation)}</p>`;
-      return;
-    }
-
-    if (!model) throw new Error("The CO model is unavailable.");
-
-    const features = {};
-    for (const input of document.querySelectorAll("input[data-sensor]")) {
-      if (input.value === "") continue;
-      const number = Number(input.value);
-      if (!Number.isFinite(number) || number === -200) {
-        throw new Error("Enter valid numbers. Leave missing optional fields blank.");
-      }
-      features[model.sensor_inputs[Number(input.dataset.sensor)]] = number;
-    }
-
-    const data = await api("/predict", { features, timestamp });
-
-    result.innerHTML = `
-      <h3>Provisional same-hour CO estimate</h3>
-      <strong class="reading">${esc(data.value)} ${esc(data.unit)}</strong>
-      <span class="badge ${data.status === "Above reference" ? "warning" : ""}">${esc(data.status)}</span>
-      <p>${esc(data.timestamp)} · ${esc(data.model)} · Reference: ${esc(data.reference_mg_m3)} mg/m³</p>
-      <p><strong>NGO follow-up:</strong> ${esc(data.ngo_recommendation)}</p>
-      ${data.missing_optional_inputs.length
-        ? `<p class="muted">Imputed fields: ${data.missing_optional_inputs.map(esc).join(", ")}.</p>` : ""}
-      <button id="assessment-pdf" type="button" class="secondary">Download assessment PDF</button>`;
-
-    $("#assessment-pdf").onclick = async () => {
-      try {
-        const response = await fetch("/reports/assessment.pdf", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ features, timestamp: data.timestamp })
-        });
-        if (!response.ok) throw new Error("Could not generate the PDF.");
-        download(await response.blob(), "atmos-co-assessment.pdf");
-      } catch (error) {
-        errorBox.textContent = error.message;
-      }
+function records(key){try{const data=JSON.parse(localStorage.getItem(key)||'[]');return Array.isArray(data)?data.filter(r=>r&&typeof r==='object'):[];}catch{return [];}}
+function save(key,item){localStorage.setItem(key,JSON.stringify([item,...records(key)].slice(0,500)));}
+function download(blob,name){const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+function table(headers,rows){return `<div class="scroll"><table><thead><tr>${headers.map(x=>`<th>${esc(x)}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(x=>`<td>${esc(x??'—')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;}
+function cards(items){return `<div class="grid">${items.map(i=>`<div class="tile">${esc(i.label)}<strong>${i.value==null?'No data':`${esc(i.value)} ${esc(i.unit)}`}</strong><small>${esc(i.time??(i.samples==null?'':`${i.samples} records · ${i.basis}`))}</small></div>`).join('')}</div>`;}
+function navigate(){const id=location.hash.slice(1);const active=document.querySelectorAll('main>section');const selected=[...active].find(s=>s.id===id)||$('overview');for(const s of active)s.hidden=s!==selected;for(const a of document.querySelectorAll('nav a[href^="#"]')){if(a.hash===`#${selected.id}`)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');}}
+window.addEventListener('hashchange',navigate);
+for(const s of document.querySelectorAll('.pollutants'))s.replaceChildren(...pollutants.map(p=>new Option(p,p)));
+const pad=n=>String(n).padStart(2,'0');
+function today(){const d=new Date();return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;}
+function timestamp(){const d=new Date();const [date,time]=($('stamp').value||`${today()}T${pad(d.getHours())}:${pad(d.getMinutes())}`).split('T');return `${date.split('-').reverse().join('-')} ${time.slice(0,5)}`;}
+let model, featureSeq=0;
+function syncMode(){const profile=$('mode').value==='profile';$('sensors').hidden=$('sensors').disabled=profile;$('pollutant-label').hidden=profile;$('run').disabled=!profile&&!model;}
+const sensorLabels={T:'Temperature (°C)',RH:'Relative humidity (%)',AH:'Absolute humidity (AH)'};
+async function loadFeatures(){
+  const seq=++featureSeq;
+  model=null; syncMode();
+  const fields=$('sensor-fields');
+  fields.textContent='Loading inputs…';
+  $('model-error').textContent=''; $('model-note').hidden=true; $('model-note').textContent='';
+  try{
+    const d=await api('/features?'+query({pollutant:$('assessment-pollutant').value}));
+    if(seq!==featureSeq)return;
+    model=d;
+    const input=n=>{
+      const required=n===d.required_sensor;
+      const limits=n==='RH'?'min="0" max="100"':n==='AH'?'min="0"':'';
+      return `<label>${esc(sensorLabels[n]||n)}${required?' <span class="required-tag">Required</span>':''}<input type="number" step="any" data-index="${d.sensor_inputs.indexOf(n)}" ${limits} ${required?'required':''} placeholder="${esc(d.examples[n]==null?'Enter reading':`e.g. ${d.examples[n]}`)}"></label>`;
     };
-
-    try {
-      saveRecord(ASSESSMENTS, { ...data, features });
-      showSavedAlerts();
-    } catch {
-      errorBox.textContent = "Estimate ready, but browser storage is unavailable.";
-    }
-  } catch (error) {
-    result.textContent = "No result for this request.";
-    errorBox.textContent = error.message;
-  } finally {
-    button.disabled = false;
+    fields.innerHTML=`<div class="primary-sensor">${input(d.required_sensor)}</div><div class="optional-sensors"><h4>Optional readings</h4><p class="assessment-hint">Leave unknown readings blank. The model fills missing optional values.</p><div class="grid">${d.sensor_inputs.filter(n=>n!==d.required_sensor).map(input).join('')}</div></div>`;
+    $('model-error').textContent=d.test_mae==null?'':`Typical error of this model: ±${Number(d.test_mae).toFixed(3)} ${d.unit} (test MAE).`;
+    if(d.note){$('model-note').textContent=d.note;$('model-note').hidden=false;}
+  }catch(e){if(seq===featureSeq)fields.textContent=e.message;}
+  finally{if(seq===featureSeq)syncMode();}
+}
+function updateTimeHint(){ $('time-hint').textContent=$('stamp').value?'Using the selected local date and time.':'Using this device’s current local time.'; }
+$('stamp').oninput=updateTimeHint;
+$('mode').onchange=()=>{syncMode();$('assessment-result').textContent='No assessment yet.';};
+$('assessment-pollutant').onchange=()=>{$('assessment-result').textContent='No assessment yet.';loadFeatures();};
+$('now').onclick=()=>{$('stamp').value='';updateTimeHint();};
+$('assessment-form').onkeydown=e=>{if(e.key!=='Enter'||!e.target.matches('[data-index]'))return;e.preventDefault();if(!e.target.reportValidity())return;const fields=[...$('sensor-fields').querySelectorAll('input')];(fields[fields.indexOf(e.target)+1]||$('run')).focus();};
+function ngoActions(result){
+  let steps;
+  if(!result){
+    steps=['Use the historical pattern to choose a time for on-site monitoring.', 'Collect a local reference reading and log the site, date, time, and instrument in Field Notes.', 'Do not use the historical profile to issue a public alert.'];
+  }else if(result.pollutant==='CO' && result.status==='Above reference'){
+    steps=['Prioritize an on-site CO measurement with a calibrated reference instrument.', 'Record the site, time, sensor condition, and any nearby sources. Repeat the reading to check whether it persists.', 'If reference measurements confirm elevated CO, follow your organization’s escalation protocol and notify the relevant local authority. Do not alert the public from this estimate alone.'];
+  }else if(result.pollutant==='CO' && result.status==='Near reference'){
+    steps=['Take an on-site CO measurement with a calibrated reference instrument. The estimate is within the model error of the reference, so it cannot settle whether CO is above or below it.', 'Record the site, time, sensor condition, and any nearby sources. Repeat the reading to check whether it persists.', 'Escalate only if reference measurements confirm elevated CO. Do not alert the public from this estimate alone.'];
+  }else if(result.pollutant==='CO'){
+    steps=['Continue routine monitoring and record the location and time.', 'Recheck if readings rise or conditions change. Use a reference instrument before making a safety decision.'];
+  }else{
+    steps=[`Verify ${result.pollutant} with a calibrated reference instrument. The dashboard does not assign an exceedance status for this pollutant.`, 'Record the site, time, and instrument, then compare verified readings against the applicable local standard and averaging period before escalating.'];
   }
-});
-
-function chart(data) {
-  const values = data.points.map(point => point.value).filter(Number.isFinite);
-  if (!values.length) return "<p>No values available in this time range.</p>";
-
-  const top = Math.max(1, ...values) * 1.08;
-  const x = i => 60 + 670 * i / Math.max(1, data.points.length - 1);
-  const y = value => 190 - 165 * value / top;
-  let path = "", dots = "", connected = false;
-
-  data.points.forEach((point, i) => {
-    if (!Number.isFinite(point.value)) {
-      connected = false;
-      return;
-    }
-    const px = x(i).toFixed(1);
-    const py = y(point.value).toFixed(1);
-    path += `${connected ? "L" : "M"}${px} ${py} `;
-    dots += `<circle cx="${px}" cy="${py}" r="3">
-      <title>${esc(point.time)}: ${esc(point.value)} ${esc(data.unit)}</title></circle>`;
-    connected = true;
-  });
-
-  const grid = [0, top / 2, top].map(value =>
-    `<line x1="60" x2="730" y1="${y(value)}" y2="${y(value)}"></line>
-     <text x="54" y="${y(value) + 4}" text-anchor="end">${value.toFixed(1)}</text>`
-  ).join("");
-
-  const label = time => data.resolution === "daily"
-    ? time.slice(0, 10) : time.slice(5, 16).replace("T", " ");
-
-  return `<div class="scroll"><svg class="chart" viewBox="0 0 760 220"
-    role="img" aria-label="${esc(data.pollutant)} chart in ${esc(data.unit)}">
-    ${grid}<path d="${path.trim()}"></path>${dots}
-    <text x="60" y="211">${esc(label(data.points[0].time))}</text>
-    <text x="730" y="211" text-anchor="end">${esc(label(data.points.at(-1).time))}</text>
-    </svg></div>
-    <details><summary>View chart values</summary><div class="scroll"><table>
-    <thead><tr><th>Source time</th><th>${esc(data.unit)}</th></tr></thead><tbody>
-    ${data.points.map(point => `<tr><td>${esc(point.time.replace("T", " "))}</td>
-      <td>${point.value == null ? "No data" : esc(point.value)}</td></tr>`).join("")}
-    </tbody></table></div></details>`;
+  return `<aside class="ngo-actions"><h4>Recommended NGO actions</h4><ol>${steps.map(step=>`<li>${esc(step)}</li>`).join('')}</ol><a href="#notes">Record a follow-up in Field Notes</a></aside>`;
 }
-
-async function loadTrend(event) {
-  if (event) event.preventDefault();
-  const query = new URLSearchParams({
-    pollutant: $("#trend-pollutant").value,
-    resolution: $("#resolution").value
-  });
-  if ($("#trend-day").value) query.set("day", $("#trend-day").value);
-
-  try {
-    const data = await api(`/monitoring/trends?${query}`);
-    $("#trend-result").innerHTML =
-      `<h3>${esc(data.pollutant)} · ${esc(data.unit)}</h3>${chart(data)}`;
-  } catch (error) {
-    $("#trend-result").textContent = error.message;
-  }
+$('assessment-form').onsubmit=async e=>{
+  e.preventDefault();const out=$('assessment-result');const pollutant=$('assessment-pollutant').value;const stamp=timestamp();const sensor=$('mode').value==='sensor';const activeModel=model;
+  $('run').disabled=$('mode').disabled=$('assessment-pollutant').disabled=true;out.textContent='Preparing assessment…';
+  try{
+    if(!sensor){const d=await api('/monitoring/profile',{timestamp:stamp});out.innerHTML=`<h3>Historical profile</h3><p>${esc(d.timestamp)} · Historical medians, not current readings.</p>${cards(d.pollutants)}${ngoActions(null)}`;return;}
+    if(!activeModel)throw new Error('Selected model unavailable.');
+    const features={};for(const i of $('sensor-fields').querySelectorAll('input'))if(i.value!=='')features[activeModel.sensor_inputs[Number(i.dataset.index)]]=Number(i.value);
+    const d=await api('/predict',{features,timestamp:stamp,pollutant});
+    const band=d.error_band?`<p>Model error band: ±${esc(d.error_band)} mg/m³ around the ${esc(d.reference_mg_m3)} mg/m³ reference.</p>`:'';
+    const stored=d.saved?`MySQL record #${esc(d.assessment_id)}`:`Not saved to MySQL: ${esc(d.save_error)}`;
+    out.innerHTML=`<h3>Provisional ${esc(d.pollutant)} estimate: ${esc(d.value)} ${esc(d.unit)}</h3><p>${esc(d.timestamp)} · ${esc(d.model)} · ${esc(d.status)}${d.reference_mg_m3==null?'':` · CO reference ${esc(d.reference_mg_m3)} mg/m³`}</p>${band}<p>${esc(d.ngo_recommendation)}</p>${d.note?`<p class="warn">${esc(d.note)}</p>`:''}${ngoActions(d)}<p>${stored}${d.missing_optional_inputs.length?` · Imputed: ${esc(d.missing_optional_inputs.join(', '))}`:''}</p><button id="pdf">Download PDF</button> <a href="/saved-assessments">Open saved records</a><p id="result-note"></p>`;
+    try{save(assessmentKey,{...d,features});showAlerts();}catch{$('result-note').textContent='Browser storage unavailable.';}
+    $('pdf').onclick=async()=>{try{const r=await fetch('/reports/assessment.pdf',post({features,timestamp:d.timestamp,pollutant}));if(!r.ok)throw new Error('Could not generate PDF.');download(await r.blob(),`atmos-${pollutant}-assessment.pdf`);}catch(err){$('result-note').textContent=err.message;}};
+  }catch(err){out.textContent=err.message;}finally{$('mode').disabled=$('assessment-pollutant').disabled=false;syncMode();}
+};
+function chart(d){
+  const ps=d.points;const max=Math.max(1,...ps.map(p=>p.value??0))*1.08;const x=i=>58+665*i/Math.max(1,ps.length-1);const y=v=>183-160*v/max;let path='',dots='',connected=false;
+  ps.forEach((p,i)=>{if(!Number.isFinite(p.value)){connected=false;return;}path+=`${connected?'L':'M'}${x(i)} ${y(p.value)} `;connected=true;dots+=`<circle cx="${x(i)}" cy="${y(p.value)}" r="4"><title>${esc(p.time)}: ${esc(p.value)} ${esc(d.unit)}</title></circle>`;});
+  const grid=[0,max/2,max].map(v=>`<line x1="58" x2="723" y1="${y(v)}" y2="${y(v)}"/><text x="53" y="${y(v)+4}" text-anchor="end">${v.toFixed(1)}</text>`).join('');
+  return `${dots?`<div class="scroll"><svg viewBox="0 0 760 220" role="img" aria-label="${esc(d.pollutant)} in ${esc(d.unit)}">${grid}<path d="${path}"/>${dots}<text x="58" y="207">${esc(ps[0].time.replace('T',' '))}</text><text x="723" y="207" text-anchor="end">${esc(ps.at(-1).time.replace('T',' '))}</text></svg></div>`:'<p>No values in this range.</p>'}<details><summary>View chart values</summary>${table(['Time',d.unit],ps.map(p=>[p.time.replace('T',' '),p.value]))}</details>`;
 }
-
-async function loadForecast(event) {
-  if (event) event.preventDefault();
-  const query = new URLSearchParams({ pollutant: $("#forecast-pollutant").value });
-
-  try {
-    const data = await api(`/monitoring/forecast?${query}`);
-    $("#forecast-result").innerHTML = `
-      <p><strong>Archived cutoff:</strong> ${esc(data.cutoff)}.
-      <strong>Backtest MAE:</strong> ${data.backtest_mae == null
-        ? "Unavailable" : `${esc(data.backtest_mae)} ${esc(data.unit)}`}
-      (${esc(data.backtest_scored)} scored hours).</p>
-      <p class="muted">${esc(data.method)}</p>${chart(data)}`;
-  } catch (error) {
-    $("#forecast-result").textContent = error.message;
-  }
+let trendSeq=0;
+async function trend(){const seq=++trendSeq;const saved=$('source').value==='saved';const profile=$('source').value==='profile';const options={pollutant:$('trend-pollutant').value,resolution:$('resolution').value};const day=$('trend-day').value||((saved||profile)?today():'');if(day)options.day=day;const out=$('trend-result');out.textContent='Loading…';try{const d=await api((profile?'/monitoring/historical-estimate':saved?'/monitoring/saved-co-trends':'/monitoring/trends')+'?'+query(options));if(seq!==trendSeq)return;if(saved&&!d.saved_count){out.textContent=`No saved ${options.pollutant} estimates in this date range.`;return;}out.innerHTML=`<h3>${esc(d.pollutant)} · ${esc(d.unit)}</h3>${saved?`<p>${esc(d.saved_count)} saved assessments.</p>`:''}${profile?`<p><strong>Historical estimate, not a current measurement.</strong> ${esc(d.method)}</p>`:''}${chart(d)}`;}catch(e){if(seq===trendSeq)out.textContent=e.message;}}
+function sourceNote(){ $('resolution').disabled=$('source').value==='profile'; if($('resolution').disabled){$('resolution').value='hourly';$('trend-note').textContent='Blank date uses today. Shows a 24-hour historical estimate; no sensor or MySQL row required.';return;} $('trend-note').textContent=$('source').value==='saved'?'Blank date uses today. Points are averages of saved estimates, not live measurements.':'Blank date uses the latest archived day for the selected pollutant.'; }
+$('source').onchange=()=>{$('trend-day').value='';$('resolution').value=$('source').value==='saved'?'hourly':'daily';sourceNote();trend();};
+$('trend-form').onsubmit=e=>{e.preventDefault();trend();};
+let forecastSeq=0;
+async function forecast(){const seq=++forecastSeq;const out=$('forecast-result');out.textContent='Loading…';try{const d=await api('/monitoring/forecast?'+query({pollutant:$('forecast-pollutant').value}));if(seq!==forecastSeq)return;out.innerHTML=`<p>Archive cutoff: ${esc(d.cutoff)} · Backtest MAE: ${esc(d.backtest_mae??'Unavailable')} ${esc(d.unit)} (${esc(d.backtest_scored)} hours).</p><p>${esc(d.method)}</p>${chart(d)}`;}catch(e){if(seq===forecastSeq)out.textContent=e.message;}}
+$('forecast-form').onsubmit=e=>{e.preventDefault();forecast();};
+async function summary(){try{const d=await api('/monitoring/summary');$('summary').innerHTML=`<p>${esc(d.first)} to ${esc(d.last)} · Archive time</p>${cards(d.pollutants)}<p>Latest historical CO: ${esc(d.co_status)} · Reference ${esc(d.co_reference)} mg/m³</p>`;$('archived-alerts').innerHTML=`<p>${esc(d.co_above_count)} archived hours above reference.</p>${table(['Time','CO (mg/m³)'],d.recent_high_co.map(r=>[r.time,r.value]))}`;}catch(e){$('summary').textContent=$('archived-alerts').textContent=e.message;}}
+function showAlerts(){const r=records(assessmentKey).filter(x=>(x.pollutant??'CO')==='CO'&&(x.status==='Above reference'||x.status==='Near reference')).slice(0,12);$('local-alerts').innerHTML=r.length?table(['Time','CO (mg/m³)','Status','Follow-up'],r.map(x=>[x.timestamp??x.date,x.value,x.status,x.ngo_recommendation])):'<p>No flagged estimates in this browser.</p>';}
+function syncCustomAction(){
+  const custom=$('action').value==='custom';
+  $('custom-action-label').hidden=!custom;
+  $('custom-action').disabled=!custom;
+  $('custom-action').required=custom;
 }
-
-function showSavedAlerts() {
-  const flagged = records(ASSESSMENTS).filter(item => item.status === "Above reference");
-
-  $("#saved-alerts").innerHTML = flagged.length
-    ? flagged.slice(0, 12).map(item => `<div class="row">
-        <strong>${esc(item.value)} mg/m³</strong> · ${esc(item.timestamp || item.date)}
-        <br>${esc(item.ngo_recommendation || "Verify with a reference CO measurement.")}
-      </div>`).join("")
-    : "<p>No above-reference estimates saved in this browser.</p>";
+$('action').onchange=syncCustomAction;
+$('note-filter').onchange=notes;
+if(location.hash==='#field-notes')location.replace('#notes');
+function notes(){
+  const all=records(noteKey), filter=$('note-filter').value;
+  const shown=all.map((note,i)=>({note,i})).filter(({note})=>!filter||note.status===filter);
+  $('notes-count').textContent=`(${shown.length} of ${all.length})`;
+  $('clear-notes').disabled=!all.length;
+  $('notes-list').innerHTML=shown.length?`<div class="note-grid">${shown.map(({note:x,i})=>`<article class="note-card"><div class="note-head"><h4>${esc(x.area)}</h4><span class="note-status">${esc(x.status)}</span></div><p><strong>Planned action:</strong> ${esc(x.action)}</p>${x.detail?`<p class="assessment-hint">${esc(x.detail)}</p>`:''}<button class="secondary" type="button" data-delete-note="${i}" aria-label="Delete note for ${esc(x.area)}">Delete</button></article>`).join('')}</div>`:`<p>${all.length?'No notes match this status.':'No field notes yet. Add your first follow-up above.'}</p>`;
 }
-
-function showNotes() {
-  const saved = records(NOTES);
-  $("#notes-list").innerHTML = saved.length
-    ? saved.map(item => `<div class="row"><strong>${esc(item.area)}</strong>
-      · ${esc(item.status)}<br>${esc(item.action)}</div>`).join("")
-    : "<p>No field notes saved.</p>";
+$('notes-list').onclick=e=>{
+  const button=e.target.closest('[data-delete-note]');
+  if(!button)return;
+  const r=records(noteKey), i=Number(button.dataset.deleteNote);
+  if(!r[i]||!window.confirm(`Delete the note for ${r[i].area}?`))return;
+  try{r.splice(i,1);localStorage.setItem(noteKey,JSON.stringify(r));notes();$('notes-message').textContent='Note deleted.';($('notes-list').querySelector('[data-delete-note]')||$('area')).focus();}
+  catch{$('notes-message').textContent='Could not delete the note. Browser storage is unavailable.';}
+};
+$('clear-notes').onclick=()=>{
+  if(!window.confirm('Delete all field notes in this browser, including notes hidden by the filter? This cannot be undone.'))return;
+  try{localStorage.removeItem(noteKey);notes();$('notes-message').textContent='All field notes cleared.';$('area').focus();}
+  catch{$('notes-message').textContent='Could not clear notes. Browser storage is unavailable.';}
+};
+window.addEventListener('storage',e=>{if(e.key===noteKey||e.key===null)notes();});
+$('notes-form').onsubmit=e=>{
+  e.preventDefault();
+  const area=$('area').value.trim(), action=$('action').value==='custom'?$('custom-action').value.trim():$('action').value;
+  if(!area||!action){$('notes-message').textContent='Enter a monitoring area and a planned action.';return;}
+  try{save(noteKey,{area,action,status:$('note-status').value,detail:$('note-detail').value.trim()});e.target.reset();syncCustomAction();$('note-filter').value='';notes();$('notes-message').textContent='Note saved.';$('area').focus();}
+  catch{$('notes-message').textContent='Could not save note. Browser storage is unavailable.';}
+};
+$('export').onclick=()=>{const cell=v=>{let s=String(v??'');if(/^\s*[=+\-@]/.test(s)||/^[\t\r\n]/.test(s))s="'"+s;return `"${s.replace(/"/g,'""')}"`;};const rows=[['Time','Pollutant','Estimate','Unit','Model','Status','Saved in MySQL'],...records(assessmentKey).map(x=>[x.timestamp??x.date,x.pollutant??'CO',x.value,x.unit??'mg/m³',x.model,x.status,x.saved==null?'Unknown':x.saved?'Yes':'No'])];download(new Blob([rows.map(r=>r.map(cell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}),'atmos-assessments.csv');};
+async function metrics(){
+  const out=$('metrics-result');
+  out.textContent='Loading model metrics…';
+  const units={CO:'mg/m³',NO2:'µg/m³',NOx:'ppb',Benzene:'µg/m³'};
+  const n=v=>v==null?null:Number(v).toFixed(3);
+  const sections=await Promise.all(pollutants.map(async p=>{
+    const heading=`<h4>${esc(p)} · ${esc(units[p])}</h4>`;
+    try{
+      const d=await api('/metrics?'+query({pollutant:p}));
+      const rows=(d.models||[]).map(r=>[r.name+(r.name===d.selected?' · selected':''),n(r.validation_mae),n(r.mae),n(r.mse),n(r.rmse),n(r.r2)]);
+      const single=d.single_sensor_r2==null?'':`<p>Primary sensor alone: R² = ${Number(d.single_sensor_r2).toFixed(2)} on the test block (1.00 means the target is a deterministic function of that sensor).</p>`;
+      return `<section>${heading}<p>${esc(d.evaluation_note||d.message||'')}</p>${single}${d.note?`<p class="warn">${esc(d.note)}</p>`:''}${rows.length?table(['Model','CV MAE','Test MAE','Test MSE','Test RMSE','Test R²'],rows):'<p>No metrics available.</p>'}</section>`;
+    }catch(e){return `<section>${heading}<p>${esc(e.message)}</p></section>`;}
+  }));
+  out.innerHTML=sections.join('');
 }
-
-$("#notes-form").addEventListener("submit", event => {
-  event.preventDefault();
-
-  const area = $("#note-area").value.trim();
-  const action = $("#note-action").value.trim();
-  if (!area || !action) return;
-
-  try {
-    saveRecord(NOTES, { area, action, status: $("#note-status").value });
-    event.currentTarget.reset();
-    showNotes();
-  } catch {
-    $("#notes-list").textContent = "Browser storage is unavailable.";
-  }
-});
-
-$("#export-assessments").addEventListener("click", () => {
-  const quote = value => {
-    let text = String(value ?? "");
-    if (/^\s*[=+\-@]/.test(text)) text = "'" + text;
-    return `"${text.replace(/"/g, '""')}"`;
-  };
-
-  const rows = [
-    ["Timestamp", "CO estimate (mg/m³)", "Model", "Status", "NGO follow-up"],
-    ...records(ASSESSMENTS).map(item => [
-      item.timestamp || item.date, item.value, item.model, item.status, item.ngo_recommendation
-    ])
-  ];
-
-  const csv = rows.map(row => row.map(quote).join(",")).join("\r\n");
-  download(new Blob([csv], { type: "text/csv;charset=utf-8" }), "atmos-assessments.csv");
-});
-
-async function loadMetrics() {
-  try {
-    const data = await api("/metrics");
-    const number = value => value == null ? "—" : Number(value).toFixed(3);
-
-    $("#model-metrics").innerHTML = `
-      <p>${esc(data.evaluation_note || data.message || "")}</p>
-      <div class="scroll"><table><thead><tr>
-        <th>Model</th><th>Validation MAE</th><th>Test MAE</th><th>Test RMSE</th><th>Test R²</th>
-      </tr></thead><tbody>
-      ${(data.models || []).map(row => `<tr>
-        <td>${esc(row.name)}${row.name === data.selected ? " · selected" : ""}</td>
-        <td>${number(row.validation_mae)}</td><td>${number(row.mae)}</td>
-        <td>${number(row.rmse)}</td><td>${number(row.r2)}</td>
-      </tr>`).join("")}</tbody></table></div>`;
-  } catch (error) {
-    $("#model-metrics").textContent = error.message;
-  }
-}
-
-for (const selector of ["#trend-pollutant", "#forecast-pollutant"]) {
-  $(selector).innerHTML = POLLUTANTS.map(name => `<option>${name}</option>`).join("");
-}
-
-$("#trend-form").addEventListener("submit", loadTrend);
-$("#forecast-form").addEventListener("submit", loadForecast);
-
-showDashboard();
-showSavedAlerts();
-showNotes();
-loadSummary();
-loadFeatures();
-loadTrend();
-loadForecast();
-loadMetrics();
+navigate();sourceNote();loadFeatures();summary();trend();forecast();metrics();showAlerts();notes();

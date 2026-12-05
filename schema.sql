@@ -1,0 +1,10 @@
+CREATE DATABASE IF NOT EXISTS atmos CHARACTER SET utf8mb4;
+USE atmos;
+CREATE TABLE IF NOT EXISTS assessments (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    reading_time DATETIME NOT NULL,
+    result_json JSON NOT NULL,
+    readings_json JSON NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_reading_time (reading_time)
+);
