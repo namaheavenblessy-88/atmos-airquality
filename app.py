@@ -14,7 +14,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
-from atmos_mysql import read_co_estimates, save_assessment
+from atmos_mysql import ping_mysql, read_co_estimates, save_assessment
 from saved_records import router as saved_records_router
 
 ROOT = Path(__file__).resolve().parent
@@ -106,10 +106,14 @@ def javascript():
 @app.get('/health')
 def health():
     missing = [key for key in POLLUTANTS if key not in pollutant_models]
+    mysql = ping_mysql()
     return {'model_ready': not missing,
             'available': [key for key in POLLUTANTS if key in pollutant_models],
             'missing': missing,
-            'error': model_error if missing else None}
+            'error': model_error if missing else None,
+            'mysql_configured': mysql['configured'],
+            'mysql_ready': mysql['ready'],
+            'mysql_error': mysql['error']}
 
 
 @app.get('/features')
