@@ -1,3 +1,5 @@
+import csv
+import io
 import json
 import math
 from datetime import date, datetime
@@ -10,11 +12,12 @@ from typing import Literal
 
 import joblib
 import pandas as pd
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from atmos_mysql import ping_mysql, read_co_estimates, save_assessment
+from auth_crud import get_optional_user, router as auth_router
 from saved_records import router as saved_records_router
 
 ROOT = Path(__file__).resolve().parent
@@ -35,8 +38,9 @@ POLLUTANTS = {
 Pollutant = Literal['CO', 'NO2', 'NOx', 'Benzene']
 TRAIN_HINT = 'Run train_extra_pollutants.py and restart app.py.'
 
-app = FastAPI(title='Atmos NGO Air Quality', version='2.4')
+app = FastAPI(title='Atmos NGO Air Quality', version='2.5')
 app.include_router(saved_records_router)
+app.include_router(auth_router)
 pdf_lock = Lock()
 bundle = None
 model_error = None
@@ -73,6 +77,15 @@ class TimeRequest(BaseModel):
 class PredictionRequest(TimeRequest):
     features: dict[str, float | None]
     pollutant: Pollutant = 'CO'
+    site_id: int | None = Field(None, gt=0)
+    dry_run: bool = False
+
+
+class BatchPredictionRequest(BaseModel):
+    pollutant: Pollutant = 'CO'
+    csv_text: str = Field(..., min_length=1, max_length=200_000)
+    save_to_db: bool = False
+    site_id: int | None = Field(None, gt=0)
 
 
 def require_model(pollutant='CO'):
@@ -180,6 +193,35 @@ def clean_readings(request, model):
     return readings
 
 
+def _extract_top_drivers(model, readings):
+    """Return top sensor/weather drivers from estimator importances or coefficients."""
+    estimator = model.get('model')
+    if hasattr(estimator, 'steps') and estimator.steps:
+        estimator = estimator.steps[-1][1]
+    weights = getattr(estimator, 'feature_importances_', None)
+    if weights is None:
+        coef = getattr(estimator, 'coef_', None)
+        if coef is not None:
+            weights = [abs(float(x)) for x in (coef[0] if hasattr(coef[0], '__len__') else coef)]
+    if weights is None:
+        return []
+    expected = list(model.get('features') or [])
+    if len(weights) != len(expected):
+        return []
+    total = sum(float(w) for w in weights) or 1.0
+    drivers = []
+    for name, weight in zip(expected, weights):
+        if name in TIME_FEATURES:
+            continue
+        drivers.append({
+            'feature': name,
+            'importance_pct': round(float(weight) * 100.0 / total, 1),
+            'value': readings.get(name),
+        })
+    drivers.sort(key=lambda item: item['importance_pct'], reverse=True)
+    return drivers[:5]
+
+
 def _assess(request):
     """Return the assessment result and the cleaned sensor readings that produced it."""
     pollutant = request.pollutant
@@ -219,6 +261,7 @@ def _assess(request):
         'ngo_recommendation': advice,
         'missing_optional_inputs': missing,
         'note': model.get('note'),
+        'top_drivers': _extract_top_drivers(model, readings),
     }
     return result, {name: readings[name] for name in model['sensor_inputs']}
 
@@ -228,14 +271,111 @@ def compute_prediction(request):
 
 
 @app.post('/predict')
-def predict(request: PredictionRequest):
+def predict(request: PredictionRequest, http_request: Request):
     result, readings = _assess(request)
+    if request.dry_run:
+        return {**result, 'assessment_id': None, 'saved': False, 'save_error': 'What-if simulation preview (not saved).'}
+    user = get_optional_user(http_request)
+    if user and user.get('role') == 'viewer':
+        return {**result, 'assessment_id': None, 'saved': False,
+                'save_error': 'Viewer role is read-only. Sign in as Operator or Admin to save to MySQL.'}
+    save_kwargs = {}
+    if user and user.get('id'):
+        save_kwargs['user_id'] = user['id']
+    if request.site_id is not None:
+        save_kwargs['site_id'] = request.site_id
     try:
-        assessment_id = save_assessment(result, readings)
+        assessment_id = save_assessment(result, readings, **save_kwargs)
     except HTTPException as error:
         # The estimate is still valid, so return it and report the storage failure instead of discarding it.
         return {**result, 'assessment_id': None, 'saved': False, 'save_error': str(error.detail)}
     return {**result, 'assessment_id': assessment_id, 'saved': True, 'save_error': None}
+
+
+@app.post('/predict/batch')
+def predict_batch(payload: BatchPredictionRequest, http_request: Request):
+    model = require_model(payload.pollutant)
+    reader = csv.DictReader(io.StringIO(payload.csv_text.strip()))
+    if not reader.fieldnames:
+        raise HTTPException(422, 'CSV file must include a header row.')
+    raw_rows = list(reader)
+    if not raw_rows:
+        raise HTTPException(422, 'CSV file contains no data rows.')
+    if len(raw_rows) > 100:
+        raise HTTPException(422, 'Batch screening supports up to 100 rows per upload.')
+
+    user = get_optional_user(http_request)
+    can_save = payload.save_to_db and not (user and user.get('role') == 'viewer')
+    allowed_sensors = set(model['sensor_inputs'])
+    results, values = [], []
+    saved_count, error_count, above_count = 0, 0, 0
+
+    for idx, row in enumerate(raw_rows, start=1):
+        features_map = {}
+        for col, raw_val in row.items():
+            if col is None:
+                continue
+            key = col.strip()
+            if key in allowed_sensors and raw_val is not None and raw_val.strip() != '':
+                try:
+                    features_map[key] = float(raw_val.strip())
+                except ValueError:
+                    features_map[key] = float('nan')
+        stamp_raw = (row.get('timestamp') or row.get('Timestamp') or '').strip() or None
+        try:
+            req = PredictionRequest(
+                pollutant=payload.pollutant,
+                timestamp=stamp_raw,
+                features=features_map,
+                site_id=payload.site_id,
+            )
+            result, readings = _assess(req)
+            values.append(result['value'])
+            if result['status'] == 'Above reference':
+                above_count += 1
+            assessment_id = None
+            if can_save:
+                try:
+                    save_kwargs = {}
+                    if user and user.get('id'):
+                        save_kwargs['user_id'] = user['id']
+                    if payload.site_id is not None:
+                        save_kwargs['site_id'] = payload.site_id
+                    assessment_id = save_assessment(result, readings, **save_kwargs)
+                    saved_count += 1
+                except HTTPException:
+                    pass
+            results.append({
+                'row': idx,
+                'timestamp': result['timestamp'],
+                'value': result['value'],
+                'status': result['status'],
+                'assessment_id': assessment_id,
+                'error': None,
+            })
+        except HTTPException as exc:
+            error_count += 1
+            results.append({
+                'row': idx,
+                'timestamp': stamp_raw,
+                'value': None,
+                'status': 'Validation error',
+                'assessment_id': None,
+                'error': str(exc.detail),
+            })
+
+    return {
+        'pollutant': payload.pollutant,
+        'unit': POLLUTANTS[payload.pollutant][2],
+        'total_rows': len(raw_rows),
+        'valid_rows': len(values),
+        'error_rows': error_count,
+        'saved_count': saved_count,
+        'above_reference_count': above_count,
+        'avg_value': round(sum(values) / len(values), 3) if values else None,
+        'max_value': round(max(values), 3) if values else None,
+        'rows': results,
+    }
 
 
 @lru_cache(maxsize=1)
@@ -469,6 +609,9 @@ def multi_training_pdf():
 
 
 if __name__ == '__main__':
+    import os
     import uvicorn
 
-    uvicorn.run(app, host='127.0.0.1', port=8001)
+    port = int(os.getenv('PORT', '8001'))
+    host = '0.0.0.0' if 'PORT' in os.environ else '127.0.0.1'
+    uvicorn.run(app, host=host, port=port)

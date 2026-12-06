@@ -1,14 +1,86 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Atmos | Air quality decision support</title><link rel="stylesheet" href="/style.css?v=2"><script src="/script.js?v=2" defer></script></head><body>
-<header><strong class="brand">atmos.</strong><nav aria-label="Dashboard"><a href="#overview">Overview</a><a href="#assessment">Assessment</a><a href="#trends">Trends</a><a href="#forecast">Forecast</a><a href="#alerts">Alerts</a><a href="#notes">Field Notes</a><a href="#reports">Reports</a><a href="/saved-assessments">Saved Assessments</a></nav></header>
-<main><section id="overview"><div class="hero"><p>NGO DECISION SUPPORT</p><h1>Air quality: from readings to action</h1><p>Explore archived Italian measurements and screen local sensor readings. Not live monitoring or an AQI.</p><a class="hero-action" href="#assessment">Run assessment</a></div><article><h2>Latest archived measurements</h2><div id="summary" role="status"></div></article></section>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Atmos | Air quality decision support</title><link rel="stylesheet" href="/style.css?v=3"><script src="/script.js?v=3" defer></script></head><body>
+<header>
+  <strong class="brand">atmos.</strong>
+  <nav aria-label="Dashboard">
+    <a href="#overview">Overview</a>
+    <a href="#assessment">Assessment</a>
+    <a href="#trends">Trends</a>
+    <a href="#forecast">Forecast</a>
+    <a href="#alerts">Alerts</a>
+    <a href="#notes">Field Notes</a>
+    <a href="#reports">Reports</a>
+    <a href="/saved-assessments">Saved Assessments</a>
+  </nav>
+  <div class="header-status">
+    <span id="db-pill" class="status-pill">DB: Checking…</span>
+    <span id="user-pill" class="status-pill">Guest</span>
+    <button id="auth-open" type="button" class="secondary">Sign in / Role</button>
+    <button id="auth-logout" type="button" class="secondary" hidden>Sign out</button>
+  </div>
+</header>
+
+<dialog id="auth-dialog" aria-labelledby="auth-title">
+  <div class="note-head">
+    <h3 id="auth-title" style="margin:0">Stakeholder Access</h3>
+    <button id="auth-close" type="button" class="secondary">Close</button>
+  </div>
+  <p class="assessment-hint">Sign in or register with an NGO role (Admin, Operator, or Viewer) to control database actions.</p>
+  <div class="auth-tabs">
+    <button id="tab-login" type="button">Sign in</button>
+    <button id="tab-register" type="button" class="secondary">Register</button>
+  </div>
+  <form id="login-form" class="auth-form">
+    <label>Email or Username<input id="login-id" required placeholder="e.g. admin@atmos.org"></label>
+    <label>Password<input id="login-pw" type="password" required placeholder="Enter password"></label>
+    <button type="submit">Sign in</button>
+  </form>
+  <form id="register-form" class="auth-form" hidden>
+    <label>Full Name / Username<input id="reg-name" required minlength="2" maxlength="60" placeholder="e.g. Priya Rao"></label>
+    <label>Email<input id="reg-email" type="email" required placeholder="e.g. priya@ngo.org"></label>
+    <label>Password<input id="reg-pw" type="password" required minlength="6" placeholder="Minimum 6 characters"></label>
+    <label>Stakeholder Role
+      <select id="reg-role">
+        <option value="operator">Operator (Field Volunteer — Create &amp; Edit Notes)</option>
+        <option value="admin">Admin (NGO Lead — Verify, Flag &amp; Delete)</option>
+        <option value="viewer">Viewer (Community — Read-Only Access)</option>
+      </select>
+    </label>
+    <button type="submit">Create Account</button>
+  </form>
+  <p id="auth-msg" class="assessment-hint" role="status"></p>
+  <div class="demo-roles">
+    <small class="assessment-hint" style="margin:0">Quick-fill seeded evaluation accounts:</small>
+    <div class="demo-btns">
+      <button type="button" class="secondary" data-demo="admin">Admin Demo</button>
+      <button type="button" class="secondary" data-demo="operator">Operator Demo</button>
+      <button type="button" class="secondary" data-demo="viewer">Viewer Demo</button>
+    </div>
+  </div>
+</dialog>
+
+<main>
+<section id="overview"><div class="hero"><p>NGO DECISION SUPPORT</p><h1>Air quality: from readings to action</h1><p>Explore archived Italian measurements, screen local sensor readings, and manage role-verified MySQL records. Not live monitoring or an AQI.</p><a class="hero-action" href="#assessment">Run assessment</a></div><article><h2>Latest archived measurements</h2><div id="summary" role="status"></div></article></section>
+
 <section id="assessment" hidden>
-  <article><h2>New assessment</h2><p>Choose a pollutant and enter sensor readings taken at the same time.</p>
+  <article><h2>New assessment</h2><p>Choose a pollutant, optional monitoring site, and enter sensor readings taken at the same time.</p>
   <p class="assessment-hint">The PT08 inputs are response units of the sensor board used in the 2004–05 Italian archive. Estimates are meaningful only for that board or an identically calibrated one.</p>
   <div class="assessment-layout">
     <form id="assessment-form">
       <div class="assessment-settings">
         <label>Assessment mode<select id="mode"><option value="sensor">Same-hour pollutant estimate</option><option value="profile">Historical profile — no sensors</option></select></label>
         <label id="pollutant-label">Pollutant<select id="assessment-pollutant" class="pollutants"></select></label>
+      </div>
+      <div class="site-row">
+        <div class="site-inline">
+          <label>Monitoring site (MySQL)<select id="assessment-site"><option value="">No specific site</option></select></label>
+          <button id="toggle-site-form" type="button" class="secondary">+ Add site</button>
+        </div>
+        <div id="site-create-box" class="site-form" hidden>
+          <label>Site name<input id="new-site-name" maxlength="100" placeholder="e.g. Charminar Gate"></label>
+          <label>City<input id="new-site-city" maxlength="80" placeholder="e.g. Hyderabad"></label>
+          <button id="save-site-btn" type="button">Save site</button>
+        </div>
+        <p id="site-msg" class="assessment-hint" style="margin:6px 0 0" role="status"></p>
       </div>
       <details class="assessment-time"><summary>Reading date and time</summary>
         <label>Local date and time <input id="stamp" type="datetime-local" step="60"></label>
@@ -25,20 +97,41 @@
     </form>
     <div class="assessment-output"><h3>Assessment result</h3><div id="assessment-result" aria-live="polite">No assessment yet.</div></div>
   </div></article>
+
+  <article>
+    <h2>Batch CSV screening</h2>
+    <p class="assessment-hint">Upload up to 100 hourly sensor rows in CSV format to screen exceedances in bulk and optionally store valid records in MySQL.</p>
+    <div class="controls" style="align-items:end">
+      <label style="min-width:130px">Pollutant<select id="batch-pollutant" class="pollutants"></select></label>
+      <label style="min-width:170px">Site<select id="batch-site"><option value="">No specific site</option></select></label>
+      <label style="flex:1;min-width:210px">CSV file<input id="batch-file" type="file" accept=".csv,text/csv"></label>
+      <label class="check-inline"><input id="batch-save" type="checkbox" checked>Save valid rows to MySQL</label>
+      <button id="batch-run" type="button">Run batch screening</button>
+      <button id="batch-sample" type="button" class="secondary">Download sample CSV</button>
+    </div>
+    <div id="batch-result" style="margin-top:14px" aria-live="polite"></div>
+  </article>
 </section>
+
 <section id="trends" hidden><article><h2>Pollutant trends</h2><form id="trend-form" class="controls"><label>Data source<select id="source"><option value="archive">Historical measurements (CSV)</option><option value="saved">Saved estimates (MySQL)</option><option value="profile">Historical estimate for selected date</option></select></label><label>Pollutant<select id="trend-pollutant" class="pollutants"></select></label><label>Resolution<select id="resolution"><option value="daily">Daily · 14 days</option><option value="hourly">Hourly · 24 hours</option></select></label><label>Date<input type="date" id="trend-day"></label><button>Show trend</button></form><p id="trend-note"></p><div id="trend-result" aria-live="polite"></div></article></section>
+
 <section id="forecast" hidden><article><h2>Archive forecast demo</h2><p>Estimates the 24 hours after the last archive observation. This is not tomorrow’s forecast for Hyderabad.</p><form id="forecast-form" class="controls"><label>Pollutant<select id="forecast-pollutant" class="pollutants"></select></label><button>Show forecast</button></form><div id="forecast-result" aria-live="polite"></div></article></section>
+
 <section id="alerts" hidden><article><h2>CO review queue</h2><p>No public alerts are sent. Verify before sharing or escalating.</p><h3>Archived measurements above the CO reference</h3><div id="archived-alerts"></div><h3>Unverified CO estimates flagged for review in this browser</h3><div id="local-alerts"></div><a href="/saved-assessments">View all MySQL records</a></article></section>
+
 <section id="notes" hidden><article class="notes-panel">
-<h2>Community field notes</h2><p>Plan and track local follow-up. Notes stay in this browser; avoid personal or sensitive information.</p>
+<h2>Community field notes</h2><p>Plan and track local follow-up. Notes are saved in MySQL (`field_notes`) with role-based permissions.</p>
 <form id="notes-form" class="notes-editor">
 <label>Monitoring area<input id="area" required maxlength="80" placeholder="e.g. School entrance"></label>
 <label>Planned action<select id="action" required><option value="">Choose an action</option><option>Verify with a calibrated instrument</option><option>Repeat sampling at the site</option><option>Schedule routine monitoring</option><option>Inspect sensor and calibration</option><option>Document nearby pollution sources</option><option>Escalate a verified exceedance</option><option value="custom">Other — enter an action</option></select></label>
 <label id="custom-action-label" hidden>Custom planned action<input id="custom-action" maxlength="180" disabled></label>
 <label>Status<select id="note-status"><option>Pending</option><option>Verified</option><option>Closed</option></select></label>
+<label>Linked site (optional)<select id="note-site"><option value="">No specific site</option></select></label>
 <label class="note-wide">Additional details (optional)<input id="note-detail" maxlength="240" placeholder="e.g. Recheck after peak traffic"></label>
-<div class="note-wide"><button type="submit">Save note</button></div></form>
-<div class="notes-toolbar"><h3>Saved notes <span id="notes-count"></span></h3><label>Filter by status<select id="note-filter"><option value="">All statuses</option><option>Pending</option><option>Verified</option><option>Closed</option></select></label><button id="clear-notes" type="button" class="secondary" disabled>Clear all notes</button></div>
+<div class="note-wide"><button type="submit">Save note to MySQL</button></div></form>
+<div class="notes-toolbar"><h3>Saved notes <span id="notes-count"></span></h3><label>Filter by status<select id="note-filter"><option value="">All statuses</option><option>Pending</option><option>Verified</option><option>Closed</option></select></label><button id="clear-notes" type="button" class="secondary">Refresh notes</button></div>
 <p id="notes-message" role="status"></p><div id="notes-list"></div></article></section>
-<section id="reports" hidden><article><h2>Reports and model performance</h2><div class="controls"><a href="/reports/brief.pdf" download>Historical briefing PDF</a><a href="/reports/multi-pollutant-training.pdf" download>Multi-pollutant training report PDF</a><a href="/reports/training.pdf" download>CO training report PDF</a><button id="export">Export browser assessments CSV</button></div><p>Individual PDFs are available from the assessment result. Current model metrics are below.</p><h3>Model performance by pollutant</h3><p>Mean rolling-origin validation MAE selects the model. Final test scores are shown for every candidate after training.</p><div id="metrics-result" aria-live="polite"></div></article></section></main>
+
+<section id="reports" hidden><article><h2>Reports and model performance</h2><div class="controls"><a href="/reports/brief.pdf" download>Historical briefing PDF</a><a href="/reports/multi-pollutant-training.pdf" download>Multi-pollutant training report PDF</a><a href="/reports/training.pdf" download>CO training report PDF</a><button id="export">Export browser assessments CSV</button></div><p>Individual PDFs are available from the assessment result. Current model metrics are below.</p><h3>Model performance by pollutant</h3><p>Mean rolling-origin validation MAE selects the model. Final test scores are shown for every candidate after training.</p><div id="metrics-result" aria-live="polite"></div></article></section>
+</main>
 <footer>Atmos · Estimates require verification. Not a public alert or safety clearance.</footer></body></html>

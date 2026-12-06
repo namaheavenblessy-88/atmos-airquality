@@ -2,11 +2,12 @@
 const $ = id => document.getElementById(id);
 const esc = v => String(v ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pollutants=['CO','NO2','NOx','Benzene'];
-const assessmentKey='atmos-ngo-history', noteKey='atmos-ngo-field-notes';
+const assessmentKey='atmos-ngo-history';
 const query = options => new URLSearchParams(options);
-const post = payload => ({method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
-async function api(url,payload){
-  const r=await fetch(url,payload===undefined?{cache:'no-store'}:post(payload));
+const jsonReq = (method,payload) => ({method,headers:{'Content-Type':'application/json'},...(payload===undefined?{}:{body:JSON.stringify(payload)})});
+async function api(url,payload,method){
+  const opts=method?jsonReq(method,payload):(payload===undefined?{cache:'no-store'}:jsonReq('POST',payload));
+  const r=await fetch(url,opts);
   const data=await r.json();
   if(!r.ok) throw new Error(typeof data.detail==='string'?data.detail:'Check the submitted inputs.');
   return data;
@@ -22,6 +23,93 @@ for(const s of document.querySelectorAll('.pollutants'))s.replaceChildren(...pol
 const pad=n=>String(n).padStart(2,'0');
 function today(){const d=new Date();return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;}
 function timestamp(){const d=new Date();const [date,time]=($('stamp').value||`${today()}T${pad(d.getHours())}:${pad(d.getMinutes())}`).split('T');return `${date.split('-').reverse().join('-')} ${time.slice(0,5)}`;}
+
+// Health & Auth state
+let currentUser = null;
+async function checkHealth(){
+  try{
+    const h=await api('/health');
+    $('db-pill').textContent=h.mysql_ready?'MySQL: Connected':(h.mysql_configured?'MySQL: Error':'MySQL: Offline');
+    $('db-pill').className='status-pill '+(h.mysql_ready?'ok':'warn');
+  }catch{$('db-pill').textContent='DB: Unknown';}
+}
+function renderUser(){
+  if(currentUser){
+    $('user-pill').textContent=`${currentUser.username} (${currentUser.role})`;
+    $('user-pill').className='status-pill ok';
+    $('auth-open').textContent='Switch Role';
+    $('auth-logout').hidden=false;
+  }else{
+    $('user-pill').textContent='Guest (Not signed in)';
+    $('user-pill').className='status-pill warn';
+    $('auth-open').textContent='Sign in / Role';
+    $('auth-logout').hidden=true;
+  }
+}
+async function loadMe(){
+  try{const d=await api('/api/auth/me');currentUser=d.user||null;}catch{currentUser=null;}
+  renderUser();
+}
+function showAuthTab(mode){
+  const isLogin=mode==='login';
+  $('login-form').hidden=!isLogin;
+  $('register-form').hidden=isLogin;
+  $('tab-login').className=isLogin?'':'secondary';
+  $('tab-register').className=isLogin?'secondary':'';
+  $('auth-msg').textContent='';
+}
+$('auth-open').onclick=()=>{showAuthTab('login');$('auth-dialog').showModal();};
+$('auth-close').onclick=()=>$('auth-dialog').close();
+$('tab-login').onclick=()=>showAuthTab('login');
+$('tab-register').onclick=()=>showAuthTab('register');
+$('login-form').onsubmit=async e=>{
+  e.preventDefault();$('auth-msg').textContent='Signing in…';
+  try{
+    const d=await api('/api/auth/login',{identifier:$('login-id').value.trim(),password:$('login-pw').value});
+    currentUser=d.user;renderUser();$('auth-dialog').close();loadNotes();
+  }catch(err){$('auth-msg').textContent=err.message;}
+};
+$('register-form').onsubmit=async e=>{
+  e.preventDefault();$('auth-msg').textContent='Creating account…';
+  try{
+    const d=await api('/api/auth/register',{username:$('reg-name').value.trim(),email:$('reg-email').value.trim(),password:$('reg-pw').value,role:$('reg-role').value});
+    currentUser=d.user;renderUser();$('auth-dialog').close();loadNotes();
+  }catch(err){$('auth-msg').textContent=err.message;}
+};
+$('auth-logout').onclick=async()=>{
+  try{await api('/api/auth/logout',{});}catch{}
+  currentUser=null;renderUser();loadNotes();
+};
+const demoCreds={admin:['admin@atmos.org','AtmosAdmin#2026'],operator:['officer@atmos.org','AtmosOfficer#2026'],viewer:['viewer@atmos.org','AtmosViewer#2026']};
+document.querySelectorAll('[data-demo]').forEach(btn=>{
+  btn.onclick=()=>{const [id,pw]=demoCreds[btn.dataset.demo];showAuthTab('login');$('login-id').value=id;$('login-pw').value=pw;$('login-form').requestSubmit();};
+});
+
+// Monitoring sites (MySQL)
+async function loadSites(){
+  const selects=[$('assessment-site'),$('batch-site'),$('note-site')];
+  try{
+    const d=await api('/api/sites');
+    for(const sel of selects){
+      const prev=sel.value;
+      sel.replaceChildren(new Option('No specific site',''),...d.items.map(s=>new Option(`${s.site_name} (${s.city})`,String(s.id))));
+      if(prev)sel.value=prev;
+    }
+  }catch{}
+}
+$('toggle-site-form').onclick=()=>{$('site-create-box').hidden=!$('site-create-box').hidden;$('site-msg').textContent='';};
+$('save-site-btn').onclick=async()=>{
+  const site_name=$('new-site-name').value.trim(), city=$('new-site-city').value.trim();
+  if(!site_name||!city){$('site-msg').textContent='Enter both site name and city.';return;}
+  try{
+    const created=await api('/api/sites',{site_name,city});
+    $('new-site-name').value='';$('new-site-city').value='';$('site-create-box').hidden=true;
+    await loadSites();$('assessment-site').value=String(created.id);
+    $('site-msg').textContent=`Site "${created.site_name}" saved to MySQL.`;
+  }catch(err){$('site-msg').textContent=err.message;}
+};
+
+// Assessment & Explainability / What-If simulator
 let model, featureSeq=0;
 function syncMode(){const profile=$('mode').value==='profile';$('sensors').hidden=$('sensors').disabled=profile;$('pollutant-label').hidden=profile;$('run').disabled=!profile&&!model;}
 const sensorLabels={T:'Temperature (°C)',RH:'Relative humidity (%)',AH:'Absolute humidity (AH)'};
@@ -67,6 +155,10 @@ function ngoActions(result){
   }
   return `<aside class="ngo-actions"><h4>Recommended NGO actions</h4><ol>${steps.map(step=>`<li>${esc(step)}</li>`).join('')}</ol><a href="#notes">Record a follow-up in Field Notes</a></aside>`;
 }
+function renderDrivers(drivers){
+  if(!Array.isArray(drivers)||!drivers.length)return '';
+  return `<div class="whatif-box"><strong>Top model drivers</strong><div class="driver-list">${drivers.map(dr=>`<div class="driver-row"><span>${esc(dr.feature)}</span><div class="driver-track"><div class="driver-fill" style="width:${Math.min(100,dr.importance_pct)}%"></div></div><span>${esc(dr.importance_pct)}%</span></div>`).join('')}</div></div>`;
+}
 $('assessment-form').onsubmit=async e=>{
   e.preventDefault();const out=$('assessment-result');const pollutant=$('assessment-pollutant').value;const stamp=timestamp();const sensor=$('mode').value==='sensor';const activeModel=model;
   $('run').disabled=$('mode').disabled=$('assessment-pollutant').disabled=true;out.textContent='Preparing assessment…';
@@ -74,14 +166,48 @@ $('assessment-form').onsubmit=async e=>{
     if(!sensor){const d=await api('/monitoring/profile',{timestamp:stamp});out.innerHTML=`<h3>Historical profile</h3><p>${esc(d.timestamp)} · Historical medians, not current readings.</p>${cards(d.pollutants)}${ngoActions(null)}`;return;}
     if(!activeModel)throw new Error('Selected model unavailable.');
     const features={};for(const i of $('sensor-fields').querySelectorAll('input'))if(i.value!=='')features[activeModel.sensor_inputs[Number(i.dataset.index)]]=Number(i.value);
-    const d=await api('/predict',{features,timestamp:stamp,pollutant});
+    const siteVal=$('assessment-site').value;const site_id=siteVal?Number(siteVal):null;
+    const d=await api('/predict',{features,timestamp:stamp,pollutant,site_id});
     const band=d.error_band?`<p>Model error band: ±${esc(d.error_band)} mg/m³ around the ${esc(d.reference_mg_m3)} mg/m³ reference.</p>`:'';
     const stored=d.saved?`MySQL record #${esc(d.assessment_id)}`:`Not saved to MySQL: ${esc(d.save_error)}`;
-    out.innerHTML=`<h3>Provisional ${esc(d.pollutant)} estimate: ${esc(d.value)} ${esc(d.unit)}</h3><p>${esc(d.timestamp)} · ${esc(d.model)} · ${esc(d.status)}${d.reference_mg_m3==null?'':` · CO reference ${esc(d.reference_mg_m3)} mg/m³`}</p>${band}<p>${esc(d.ngo_recommendation)}</p>${d.note?`<p class="warn">${esc(d.note)}</p>`:''}${ngoActions(d)}<p>${stored}${d.missing_optional_inputs.length?` · Imputed: ${esc(d.missing_optional_inputs.join(', '))}`:''}</p><button id="pdf">Download PDF</button> <a href="/saved-assessments">Open saved records</a><p id="result-note"></p>`;
+    const primaryKey=activeModel.required_sensor;
+    const whatIfHtml=`<div class="whatif-box"><label>What-If simulator (${esc(primaryKey)} ±25%) <input id="whatif-slider" type="range" min="-25" max="25" value="0" step="5"></label><small id="whatif-out" class="assessment-hint" style="margin:4px 0 0;display:block">Drag slider to test sensor sensitivity without saving extra DB rows.</small></div>`;
+    out.innerHTML=`<h3>Provisional ${esc(d.pollutant)} estimate: ${esc(d.value)} ${esc(d.unit)}</h3><p>${esc(d.timestamp)} · ${esc(d.model)} · ${esc(d.status)}${d.reference_mg_m3==null?'':` · CO reference ${esc(d.reference_mg_m3)} mg/m³`}</p>${band}<p>${esc(d.ngo_recommendation)}</p>${d.note?`<p class="warn">${esc(d.note)}</p>`:''}${renderDrivers(d.top_drivers)}${whatIfHtml}${ngoActions(d)}<p>${stored}${d.missing_optional_inputs.length?` · Imputed: ${esc(d.missing_optional_inputs.join(', '))}`:''}</p><button id="pdf">Download PDF</button> <a href="/saved-assessments">Open saved records</a><p id="result-note"></p>`;
     try{save(assessmentKey,{...d,features});showAlerts();}catch{$('result-note').textContent='Browser storage unavailable.';}
-    $('pdf').onclick=async()=>{try{const r=await fetch('/reports/assessment.pdf',post({features,timestamp:d.timestamp,pollutant}));if(!r.ok)throw new Error('Could not generate PDF.');download(await r.blob(),`atmos-${pollutant}-assessment.pdf`);}catch(err){$('result-note').textContent=err.message;}};
+    $('pdf').onclick=async()=>{try{const r=await fetch('/reports/assessment.pdf',jsonReq('POST',{features,timestamp:d.timestamp,pollutant}));if(!r.ok)throw new Error('Could not generate PDF.');download(await r.blob(),`atmos-${pollutant}-assessment.pdf`);}catch(err){$('result-note').textContent=err.message;}};
+    const slider=$('whatif-slider');
+    if(slider){
+      slider.onchange=async()=>{
+        const pct=Number(slider.value);
+        const simFeatures={...features,[primaryKey]:Math.round(features[primaryKey]*(1+pct/100)*100)/100};
+        $('whatif-out').textContent='Simulating…';
+        try{
+          const sim=await api('/predict',{features:simFeatures,timestamp:stamp,pollutant,dry_run:true});
+          $('whatif-out').textContent=`At ${pct>=0?'+':''}${pct}% (${primaryKey}=${simFeatures[primaryKey]}): ${sim.value} ${sim.unit} (${sim.status})`;
+        }catch(err){$('whatif-out').textContent=err.message;}
+      };
+    }
   }catch(err){out.textContent=err.message;}finally{$('mode').disabled=$('assessment-pollutant').disabled=false;syncMode();}
 };
+
+// Batch CSV Screening
+$('batch-sample').onclick=()=>{
+  const sample='timestamp,PT08.S1(CO),PT08.S2(NMHC),PT08.S3(NOx),PT08.S4(NO2),PT08.S5(O3),T,RH,AH\n06-12-2026 09:00,1730,1150,630,1350,1350,24,48,1.2\n06-12-2026 10:00,2100,1380,520,1520,1610,27,42,1.3\n06-12-2026 11:00,1200,880,820,1080,950,22,55,1.1\n';
+  download(new Blob([sample],{type:'text/csv;charset=utf-8'}),'atmos-batch-sample.csv');
+};
+$('batch-run').onclick=async()=>{
+  const file=$('batch-file').files?.[0];
+  const out=$('batch-result');
+  if(!file){out.textContent='Choose a CSV file first (or click "Download sample CSV").';return;}
+  out.textContent='Running batch predictions…';
+  try{
+    const csv_text=await file.text();
+    const siteVal=$('batch-site').value;
+    const d=await api('/predict/batch',{pollutant:$('batch-pollutant').value,csv_text,save_to_db:$('batch-save').checked,site_id:siteVal?Number(siteVal):null});
+    out.innerHTML=`<p><strong>${esc(d.valid_rows)}/${esc(d.total_rows)} rows valid</strong> · Saved to MySQL: ${esc(d.saved_count)} · Above reference: ${esc(d.above_reference_count)} · Avg: ${esc(d.avg_value??'—')} ${esc(d.unit)} · Max: ${esc(d.max_value??'—')} ${esc(d.unit)}</p>${table(['Row','Timestamp',`Estimate (${d.unit})`,'Status','MySQL ID','Error'],d.rows.map(r=>[r.row,r.timestamp,r.value,r.status,r.assessment_id,r.error]))}`;
+  }catch(err){out.textContent=err.message;}
+};
+
 function chart(d){
   const ps=d.points;const max=Math.max(1,...ps.map(p=>p.value??0))*1.08;const x=i=>58+665*i/Math.max(1,ps.length-1);const y=v=>183-160*v/max;let path='',dots='',connected=false;
   ps.forEach((p,i)=>{if(!Number.isFinite(p.value)){connected=false;return;}path+=`${connected?'L':'M'}${x(i)} ${y(p.value)} `;connected=true;dots+=`<circle cx="${x(i)}" cy="${y(p.value)}" r="4"><title>${esc(p.time)}: ${esc(p.value)} ${esc(d.unit)}</title></circle>`;});
@@ -98,6 +224,8 @@ async function forecast(){const seq=++forecastSeq;const out=$('forecast-result')
 $('forecast-form').onsubmit=e=>{e.preventDefault();forecast();};
 async function summary(){try{const d=await api('/monitoring/summary');$('summary').innerHTML=`<p>${esc(d.first)} to ${esc(d.last)} · Archive time</p>${cards(d.pollutants)}<p>Latest historical CO: ${esc(d.co_status)} · Reference ${esc(d.co_reference)} mg/m³</p>`;$('archived-alerts').innerHTML=`<p>${esc(d.co_above_count)} archived hours above reference.</p>${table(['Time','CO (mg/m³)'],d.recent_high_co.map(r=>[r.time,r.value]))}`;}catch(e){$('summary').textContent=$('archived-alerts').textContent=e.message;}}
 function showAlerts(){const r=records(assessmentKey).filter(x=>(x.pollutant??'CO')==='CO'&&(x.status==='Above reference'||x.status==='Near reference')).slice(0,12);$('local-alerts').innerHTML=r.length?table(['Time','CO (mg/m³)','Status','Follow-up'],r.map(x=>[x.timestamp??x.date,x.value,x.status,x.ngo_recommendation])):'<p>No flagged estimates in this browser.</p>';}
+
+// MySQL-backed Field Notes CRUD
 function syncCustomAction(){
   const custom=$('action').value==='custom';
   $('custom-action-label').hidden=!custom;
@@ -105,36 +233,50 @@ function syncCustomAction(){
   $('custom-action').required=custom;
 }
 $('action').onchange=syncCustomAction;
-$('note-filter').onchange=notes;
+$('note-filter').onchange=loadNotes;
 if(location.hash==='#field-notes')location.replace('#notes');
-function notes(){
-  const all=records(noteKey), filter=$('note-filter').value;
-  const shown=all.map((note,i)=>({note,i})).filter(({note})=>!filter||note.status===filter);
-  $('notes-count').textContent=`(${shown.length} of ${all.length})`;
-  $('clear-notes').disabled=!all.length;
-  $('notes-list').innerHTML=shown.length?`<div class="note-grid">${shown.map(({note:x,i})=>`<article class="note-card"><div class="note-head"><h4>${esc(x.area)}</h4><span class="note-status">${esc(x.status)}</span></div><p><strong>Planned action:</strong> ${esc(x.action)}</p>${x.detail?`<p class="assessment-hint">${esc(x.detail)}</p>`:''}<button class="secondary" type="button" data-delete-note="${i}" aria-label="Delete note for ${esc(x.area)}">Delete</button></article>`).join('')}</div>`:`<p>${all.length?'No notes match this status.':'No field notes yet. Add your first follow-up above.'}</p>`;
+async function loadNotes(){
+  const filter=$('note-filter').value;
+  $('notes-list').textContent='Loading MySQL field notes…';
+  try{
+    const d=await api('/api/field-notes'+(filter?'?'+query({status:filter}):''));
+    const items=d.items||[];
+    $('notes-count').textContent=`(${items.length})`;
+    $('notes-list').innerHTML=items.length?`<div class="note-grid">${items.map(x=>{
+      const canModify=currentUser&&(currentUser.role==='admin'||(currentUser.role==='operator'&&x.user_id===currentUser.id));
+      return `<article class="note-card"><div class="note-head"><h4>${esc(x.monitoring_area)}</h4><span class="note-status">${esc(x.status)}</span></div><p><strong>Planned action:</strong> ${esc(x.planned_action)}</p>${x.details?`<p class="assessment-hint">${esc(x.details)}</p>`:''}<small class="assessment-hint">By ${esc(x.author||'System')}${x.site_name?` · ${esc(x.site_name)}`:''}</small>${canModify?`<div class="note-actions"><select data-note-status="${esc(x.id)}" aria-label="Status">${['Pending','Verified','Closed'].map(s=>`<option ${s===x.status?'selected':''}>${s}</option>`).join('')}</select><button type="button" class="secondary" data-update-note="${esc(x.id)}">Update</button><button type="button" class="danger" data-delete-note="${esc(x.id)}">Delete</button></div>`:''}</article>`;
+    }).join('')}</div>`:'<p>No field notes found in MySQL. Sign in as Operator or Admin to add one above.</p>';
+  }catch(err){$('notes-list').textContent=err.message;}
 }
-$('notes-list').onclick=e=>{
-  const button=e.target.closest('[data-delete-note]');
-  if(!button)return;
-  const r=records(noteKey), i=Number(button.dataset.deleteNote);
-  if(!r[i]||!window.confirm(`Delete the note for ${r[i].area}?`))return;
-  try{r.splice(i,1);localStorage.setItem(noteKey,JSON.stringify(r));notes();$('notes-message').textContent='Note deleted.';($('notes-list').querySelector('[data-delete-note]')||$('area')).focus();}
-  catch{$('notes-message').textContent='Could not delete the note. Browser storage is unavailable.';}
+$('notes-list').onclick=async e=>{
+  const upd=e.target.closest('[data-update-note]');
+  if(upd){
+    const id=upd.dataset.updateNote;
+    const status=$(`notes-list`).querySelector(`[data-note-status="${id}"]`).value;
+    try{await api(`/api/field-notes/${id}`,{status},'PATCH');$('notes-message').textContent=`Note #${id} updated to ${status}.`;loadNotes();}
+    catch(err){$('notes-message').textContent=err.message;}
+    return;
+  }
+  const del=e.target.closest('[data-delete-note]');
+  if(!del)return;
+  const id=del.dataset.deleteNote;
+  if(!window.confirm(`Delete field note #${id} from MySQL?`))return;
+  try{await api(`/api/field-notes/${id}`,undefined,'DELETE');$('notes-message').textContent=`Note #${id} deleted.`;loadNotes();}
+  catch(err){$('notes-message').textContent=err.message;}
 };
-$('clear-notes').onclick=()=>{
-  if(!window.confirm('Delete all field notes in this browser, including notes hidden by the filter? This cannot be undone.'))return;
-  try{localStorage.removeItem(noteKey);notes();$('notes-message').textContent='All field notes cleared.';$('area').focus();}
-  catch{$('notes-message').textContent='Could not clear notes. Browser storage is unavailable.';}
-};
-window.addEventListener('storage',e=>{if(e.key===noteKey||e.key===null)notes();});
-$('notes-form').onsubmit=e=>{
+$('clear-notes').onclick=loadNotes;
+$('notes-form').onsubmit=async e=>{
   e.preventDefault();
-  const area=$('area').value.trim(), action=$('action').value==='custom'?$('custom-action').value.trim():$('action').value;
-  if(!area||!action){$('notes-message').textContent='Enter a monitoring area and a planned action.';return;}
-  try{save(noteKey,{area,action,status:$('note-status').value,detail:$('note-detail').value.trim()});e.target.reset();syncCustomAction();$('note-filter').value='';notes();$('notes-message').textContent='Note saved.';$('area').focus();}
-  catch{$('notes-message').textContent='Could not save note. Browser storage is unavailable.';}
+  if(!currentUser||currentUser.role==='viewer'){$('notes-message').textContent='Sign in as Operator or Admin to save field notes to MySQL.';$('auth-open').click();return;}
+  const monitoring_area=$('area').value.trim(), planned_action=$('action').value==='custom'?$('custom-action').value.trim():$('action').value;
+  if(!monitoring_area||!planned_action){$('notes-message').textContent='Enter a monitoring area and a planned action.';return;}
+  const siteVal=$('note-site').value;
+  try{
+    await api('/api/field-notes',{monitoring_area,planned_action,status:$('note-status').value,details:$('note-detail').value.trim()||null,site_id:siteVal?Number(siteVal):null});
+    e.target.reset();syncCustomAction();$('note-filter').value='';$('notes-message').textContent='Field note saved to MySQL.';loadNotes();
+  }catch(err){$('notes-message').textContent=err.message;}
 };
+
 $('export').onclick=()=>{const cell=v=>{let s=String(v??'');if(/^\s*[=+\-@]/.test(s)||/^[\t\r\n]/.test(s))s="'"+s;return `"${s.replace(/"/g,'""')}"`;};const rows=[['Time','Pollutant','Estimate','Unit','Model','Status','Saved in MySQL'],...records(assessmentKey).map(x=>[x.timestamp??x.date,x.pollutant??'CO',x.value,x.unit??'mg/m³',x.model,x.status,x.saved==null?'Unknown':x.saved?'Yes':'No'])];download(new Blob([rows.map(r=>r.map(cell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}),'atmos-assessments.csv');};
 async function metrics(){
   const out=$('metrics-result');
@@ -152,4 +294,4 @@ async function metrics(){
   }));
   out.innerHTML=sections.join('');
 }
-navigate();sourceNote();loadFeatures();summary();trend();forecast();metrics();showAlerts();notes();
+navigate();checkHealth();loadMe();loadSites();sourceNote();loadFeatures();summary();trend();forecast();metrics();showAlerts();loadNotes();

@@ -1,11 +1,37 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Saved assessments | Atmos</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#edf4f1;color:#173932;font:15px/1.5 system-ui,sans-serif}main{max-width:1200px;margin:auto;padding:24px}a{color:#146857}header{background:#123e34;color:white;padding:24px;border-radius:14px;margin:16px 0}h1{margin:0}header p{margin:6px 0 0}.panel{background:white;border:1px solid #d8e7e1;border-radius:14px;padding:18px}.controls{display:flex;gap:12px;align-items:center;flex-wrap:wrap}button,select{font:inherit;padding:7px 12px;border:1px solid #146857;border-radius:8px}button{background:#146857;color:white;cursor:pointer}button:disabled{opacity:.5;cursor:default}.scroll{overflow:auto}table{width:100%;border-collapse:collapse;text-align:left}th,td{padding:9px;border-bottom:1px solid #d8e7e1;vertical-align:top}th{background:#edf7f1}pre{white-space:pre-wrap;min-width:150px}footer{margin-top:14px;display:flex;gap:10px}
-</style></head><body><main><a href="/">← Back to Atmos</a><header><h1>Saved assessments</h1><p>MySQL records · Provisional estimates, not live measurements</p></header>
-<section class="panel"><div class="controls"><label>Pollutant <select id="pollutant"><option value="">All pollutants</option><option>CO</option><option>NO2</option><option>NOx</option><option>Benzene</option></select></label><button id="refresh">Refresh</button></div><p id="status" role="status"></p><div class="scroll"><table><thead><tr><th>ID</th><th>Reading time</th><th>Pollutant</th><th>Estimate</th><th>Model</th><th>Status</th><th>Saved at</th><th>Sensor inputs</th></tr></thead><tbody id="rows"></tbody></table></div><footer><button id="newer" disabled>Newer</button><button id="older" disabled>Older</button></footer></section></main>
+*{box-sizing:border-box}body{margin:0;background:#edf4f1;color:#173932;font:15px/1.5 system-ui,sans-serif}main{max-width:1280px;margin:auto;padding:24px}a{color:#146857}header{background:#123e34;color:white;padding:22px;border-radius:14px;margin:14px 0;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px}h1{margin:0}header p{margin:6px 0 0}.panel{background:white;border:1px solid #d8e7e1;border-radius:14px;padding:18px}.controls{display:flex;gap:12px;align-items:center;flex-wrap:wrap}button,select,input{font:inherit;padding:7px 10px;border:1px solid #146857;border-radius:8px}button{background:#146857;color:white;cursor:pointer}button.secondary{background:white;color:#146857}button.danger{background:white;color:#8f1d1d;border-color:#c86464}button:disabled{opacity:.5;cursor:default}.scroll{overflow:auto}table{width:100%;border-collapse:collapse;text-align:left}th,td{padding:9px;border-bottom:1px solid #d8e7e1;vertical-align:top}th{background:#edf7f1}pre{white-space:pre-wrap;min-width:150px}footer{margin-top:14px;display:flex;gap:10px}.badge{display:inline-block;padding:2px 8px;border-radius:12px;font-size:.85em;background:#e2f1e9;color:#145345}.badge.Flagged{background:#fdeaea;color:#8f1d1d}.badge.Verified{background:#d7f1e3;color:#0f5132}.auth-bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.actions-cell{display:flex;gap:6px;flex-wrap:wrap}
+</style></head><body><main><a href="/">← Back to Atmos</a>
+<header>
+  <div><h1>Saved assessments</h1><p>Normalized MySQL records · Review &amp; CRUD controlled by user role</p></div>
+  <div class="auth-bar">
+    <span id="role-pill" class="badge">Guest</span>
+    <button id="demo-admin" type="button" class="secondary">Sign in as NGO Admin</button>
+    <button id="sign-out" type="button" class="secondary" hidden>Sign out</button>
+  </div>
+</header>
+<section class="panel"><div class="controls"><label>Pollutant <select id="pollutant"><option value="">All pollutants</option><option>CO</option><option>NO2</option><option>NOx</option><option>Benzene</option></select></label><button id="refresh">Refresh</button></div><p id="status" role="status"></p><div class="scroll"><table><thead><tr><th>ID</th><th>Reading time</th><th>Site</th><th>Pollutant</th><th>Estimate</th><th>Screening</th><th>Review Status</th><th>Author</th><th>Saved at</th><th>Sensor inputs</th><th>Admin CRUD</th></tr></thead><tbody id="rows"></tbody></table></div><footer><button id="newer" disabled>Newer</button><button id="older" disabled>Older</button></footer></section></main>
 <script>
 const $ = id => document.getElementById(id);
-let cursors = [null], next = null, sequence = 0;
+let cursors = [null], next = null, sequence = 0, user = null;
+async function checkAuth() {
+  try {
+    const r = await fetch('/api/auth/me', {cache:'no-store'});
+    const d = await r.json();
+    user = d.user || null;
+  } catch { user = null; }
+  $('role-pill').textContent = user ? `${user.username} (${user.role})` : 'Guest (Read-only)';
+  $('demo-admin').hidden = !!(user && user.role === 'admin');
+  $('sign-out').hidden = !user;
+}
+$('demo-admin').onclick = async () => {
+  await fetch('/api/auth/login', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({identifier:'admin@atmos.org', password:'AtmosAdmin#2026'})});
+  await checkAuth(); load();
+};
+$('sign-out').onclick = async () => {
+  await fetch('/api/auth/logout', {method:'POST'});
+  await checkAuth(); load();
+};
 async function load() {
   const current = ++sequence;
   const query = new URLSearchParams();
@@ -18,13 +44,37 @@ async function load() {
     const data = await response.json();
     if (current !== sequence) return;
     if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Could not load records.');
+    const isAdmin = user && user.role === 'admin';
     for (const item of data.items) {
       const row = $('rows').insertRow();
-      for (const value of [item.id,item.reading_time,item.pollutant,item.value == null ? '—' : `${item.value} ${item.unit || ''}`,item.model,item.status,item.created_at]) row.insertCell().textContent = value ?? '—';
+      const reviewText = `${item.review_status || 'Pending'}${item.reviewer_note ? ` (${item.reviewer_note})` : ''}`;
+      for (const value of [item.id, item.reading_time, item.site_name || '—', item.pollutant, item.value == null ? '—' : `${item.value} ${item.unit || ''}`, item.status]) {
+        row.insertCell().textContent = value ?? '—';
+      }
+      const badgeCell = row.insertCell();
+      const span = document.createElement('span');
+      span.className = `badge ${item.review_status || 'Pending'}`;
+      span.textContent = reviewText;
+      badgeCell.append(span);
+      row.insertCell().textContent = item.author || 'Anonymous';
+      row.insertCell().textContent = item.created_at ?? '—';
       const details = document.createElement('details');
       const summary = document.createElement('summary'); summary.textContent = 'View inputs';
       const pre = document.createElement('pre'); pre.textContent = JSON.stringify(item.readings,null,2);
       details.append(summary,pre); row.insertCell().append(details);
+      const actCell = row.insertCell();
+      if (isAdmin) {
+        actCell.className = 'actions-cell';
+        const vBtn = document.createElement('button'); vBtn.type = 'button'; vBtn.textContent = 'Verify';
+        vBtn.onclick = () => reviewRecord(item.id, 'Verified');
+        const fBtn = document.createElement('button'); fBtn.type = 'button'; fBtn.className = 'secondary'; fBtn.textContent = 'Flag';
+        fBtn.onclick = () => reviewRecord(item.id, 'Flagged');
+        const dBtn = document.createElement('button'); dBtn.type = 'button'; dBtn.className = 'danger'; dBtn.textContent = 'Delete';
+        dBtn.onclick = () => deleteRecord(item.id);
+        actCell.append(vBtn, fBtn, dBtn);
+      } else {
+        actCell.textContent = 'Admin only';
+      }
     }
     next = data.next_before_id;
     $('status').textContent = data.items.length ? `Page ${cursors.length} · ${data.items.length} records · Newest saved first` : 'No saved assessments found.';
@@ -32,9 +82,28 @@ async function load() {
   } catch (e) { if (current === sequence) $('status').textContent = e.message; }
   finally { if (current === sequence) $('newer').disabled = cursors.length === 1; }
 }
+async function reviewRecord(id, review_status) {
+  const note = window.prompt(`Optional reviewer note for #${id} (${review_status}):`, '');
+  if (note === null) return;
+  const r = await fetch(`/api/saved-assessments/${id}`, {
+    method: 'PATCH',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({review_status, reviewer_note: note || null}),
+  });
+  const d = await r.json();
+  if (!r.ok) { $('status').textContent = d.detail || 'Update failed.'; return; }
+  load();
+}
+async function deleteRecord(id) {
+  if (!window.confirm(`Delete assessment #${id} from MySQL?`)) return;
+  const r = await fetch(`/api/saved-assessments/${id}`, {method: 'DELETE'});
+  const d = await r.json();
+  if (!r.ok) { $('status').textContent = d.detail || 'Delete failed.'; return; }
+  load();
+}
 function reset() { cursors = [null]; load(); }
 $('refresh').onclick = reset; $('pollutant').onchange = reset;
 $('older').onclick = () => { if (next) { cursors.push(next); load(); } };
 $('newer').onclick = () => { if (cursors.length > 1) { cursors.pop(); load(); } };
-load();
+checkAuth().then(load);
 </script></body></html>
